@@ -1,0 +1,125 @@
+# Checklist Deploy Nombokin (tarball manual ke VPS)
+
+> Alur tunggal deploy saat ini: tarball dari mesin lokal → `scp` → extract di app dir VPS →
+> `npm run build` → `pm2 restart`. Tidak ada CI. Semua perintah di bawah sudah diuji di repo ini
+> (repo `C:\Projects\Nombokin`), kecuali langkah VPS yang butuh akses root.
+
+## 0. Pra-deploy (Wajib)
+
+- [ ] `npx tsc --noEmit` — bersih.
+- [ ] `npm run build` — sukses di mesin lokal (menangkap error CSP/config lebih awal).
+- [ ] `npm audit` — `0 vulnerabilities` (repo memakai `overrides.deepmerge-ts` untuk menutup
+      CVE stack-exhaustion yang ditarik Prisma CLI).
+- [ ] `git status --short` — bersih atau perubahan sengaja tercatat.
+- [ ] Smoke test lokal: `npm run start` → `GET /login` 200, `GET /api/i/<token>/pdf` 200.
+
+## 1. Bikin tarball (dari root repo, PowerShell)
+
+```powershell
+tar --exclude=node_modules --exclude=.next --exclude=.git `
+    --exclude=.env --exclude='.env.*' `
+    --exclude=uploads --exclude='public/uploads' --exclude=.opencode `
+    -czf "$env:TEMP\nombokin-deploy.tar.gz" -C "C:\Projects\Nombokin" .
+```
+
+Yang **harus** tertuang: `src/`, `public/` (kecuali uploads), `prisma/`, `docs/`, `scripts/`,
+`package.json`, `package-lock.json`, `next.config.ts`, `tsconfig.json`, `postcss.config.mjs`.
+
+Yang **tidak boleh** ikut: `.env`, `.env.local`, `.env.*`, `node_modules/`, `.next/`, `.git/`,
+`uploads/`, `public/uploads/`, `.opencode/`.
+
+### Verifikasi isi tarball (wajib — jangan upload sebelum kosong)
+
+```powershell
+# 1a. tidak boleh ada satu pun baris (hasil kosong = aman)
+tar -tzf "$env:TEMP\nombokin-deploy.tar.gz" |
+  Select-String -Pattern '\.env|node_modules|\.next/|^\./\.git/|public/uploads|^uploads|\.opencode'
+
+# 1b. file wajib ada
+tar -tzf "$env:TEMP\nombokin-deploy.tar.gz" |
+  Select-String -SimpleMatch './package.json','./package-lock.json','./prisma/schema.prisma'
+```
+
+Bukti terakhir di repo ini: ukuran 0.23 MB, 1a kosong, 1b semua `True`.
+
+> Catatan: `tsconfig.tsbuildinfo` ikut terbawa. Harmless (cache incremental), tapi bisa
+> ditambahkan ke `--exclude` bila ingin tarball lebih bersih.
+
+## 2. Upload & extract di VPS
+
+```bash
+scp "$env:TEMP\nombokin-deploy.tar.gz" root@<VPS>:/tmp/nombokin-deploy.tar.gz
+ssh root@<VPS>
+cd /var/www/nombokin     # app dir
+tar -xzf /tmp/nombokin-deploy.tar.gz -C /var/www/nombokin
+```
+
+- `.env` di VPS **tidak** ditimpa (tidak ada di tarball) — pastikan masih ada:
+  `ls -l /var/www/nombokin/.env` (harus ada, tidak diubah).
+- `public/uploads/` di VPS juga tidak ditimpa; logo/QRIS tenant tetap aman.
+
+## 3. Build & restart
+
+```bash
+cd /var/www/nombokin
+npm install                # JANGAN `npm prune --omit=dev` (butuh @tailwindcss/postcss)
+npm run build
+pm2 restart nombokin --update-env
+```
+
+- Kalau build gagal aneh setelah perubahan dependency: `npm install && rm -rf .next && npm run build`.
+- `prisma db push` hanya bila `prisma/schema.prisma` berubah; CLI Prisma membaca `DATABASE_URL`
+  dari `.env` (bukan `.env.local`).
+
+## 4. Verifikasi produksi (isi laporan, jangan hanya "OK")
+
+```bash
+pm2 env 0 | grep -E 'NODE_ENV|NEXT_PUBLIC_APP_URL|MIDTRANS_IS_PRODUCTION'
+#   NODE_ENV harus production
+#   NEXT_PUBLIC_APP_URL harus https://...  (mengatur flag Secure pada cookie auth, src/lib/auth.ts:83)
+#   MIDTRANS_IS_PRODUCTION harus true
+
+curl -sI http://127.0.0.1:3000/login | grep -iE 'strict-transport|content-security-policy'
+#   HSTS: max-age=31536000; includeSubDomains
+#   CSP:  header ada (lihat next.config.ts)
+
+curl -si -X POST http://127.0.0.1:3000/api/auth/login \
+  -H 'Content-Type: application/json' \
+  --data-binary '{"email":"<akun-uji>","password":"<sandi-uji>"}' | grep -i set-cookie
+#   Setoriko: nombokin_access; ...; Secure; HttpOnly; SameSite=Lax   ← wajib ada `Secure`
+#   Setoriko: nombokin_refresh; ...; Secure; HttpOnly; Path=/api/auth
+
+curl -s -o /dev/null -w '%{http_code}\n' https://<domain>/login   # 200 lewat nginx
+```
+
+Kriteria lulus:
+
+| Cek | Nilai yang diharapkan |
+|---|---|
+| `NODE_ENV` di pm2 | `production` |
+| `set-cookie` | ada atribut `Secure` (butuh `NEXT_PUBLIC_APP_URL` berawalan `https`) |
+| `Strict-Transport-Security` | `max-age=31536000; includeSubDomains` |
+| `Content-Security-Policy` | ada, tanpa `unsafe-eval` (hanya produksi) |
+| `/login` via HTTPS | 200 |
+| `GET /api/cron/subscriptions` tanpa bearer | 401 (bukan 503) → artinya `CRON_SECRET` terpasang |
+
+## 5. Sesudah restart
+
+- [ ] Buka app di browser: login, dashboard, buat invoice, unduh PDF.
+- [ ] Cek satu invoice pembayaran Midtrans (link `?redirect=` internalsederhana, tidak boleh
+      mendarat ke domain luar).
+- [ ] KalauCSP dicurigai merusak Snap: cek console browser di halaman Pengaturan → Langganan saat
+      pressed "Tingkatkan" (snap.js dimuat dari `app.midtrans.com`).
+- [ ] `pm2 logs nombokin --lines 50` — tidak ada error boot.
+
+## 6. Rollback
+
+```bash
+cd /var/www/nombokin
+tar -xzf /tmp/nombokin-<sebelumnya>.tar.gz -C /var/www/nombokin
+npm run build && pm2 restart nombokin --update-env
+```
+
+Simpan tarball versi sebelumnya di VPS (`/tmp/nombokin-$(date +%F-%H%M).tar.gz`) sebelum extract
+yang baru. `.env` dan `public/uploads` tidak pernah ikut tarball, jadi rollback tidak
+menghapus data.

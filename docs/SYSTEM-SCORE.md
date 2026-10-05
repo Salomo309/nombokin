@@ -26,7 +26,7 @@
 3. **(Struktur 7.0)** `settings/page.tsx` 667 baris dan tumbuh; `InvoiceForm.tsx` 569 stagnan — keduanya di bawah ambang 800 tapi menuju ke sana.
 4. **(Ars 7.5)** Migrasi service baru 1 domain contoh (`reportService`); ~40 route menunggu giliran.
 5. **(Integ 7.5)** Token invite kedaluwarsa menumpuk; downgrade beranggota belum diputuskan.
-6. **\(Keam 7.5\)** axios terhapus (midtrans-client dead dependency dibuang); rate limit di 5 endpoint; prod HTTP.
+6. **\(Keam 7.5\)** axios terhapus (midtrans-client dead dependency dibuang); rate limit di 9 endpoint (login, register, verify-email/send, team/accept, team/invite, payment-link, billing/confirm, midtrans/webhook, cron/subscriptions); prod masih HTTP.
 7. **(Tier 8.5)** 2 harga di teks prosa (`InvoiceForm:592`, `reports/page:88`) + 2 pola gate istimewa.
 
 ## TODO
@@ -41,7 +41,7 @@
 - [ ] Gate Tab Langganan untuk MEMBER di level render route, bukan sekadar sembunyikan tab.
 - [ ] Lanjut migrasi service domain berikutnya sesuai roadmap: payment-methods → invoice → billing.
 - [ ] Tambah metrik minimal: konversi FREE→PRO, invoice/user/bulan, payment success rate — mulai dari query manual terjadwal sebelum bangun dashboard.
-- [ ] Perluas rate limit ke endpoint sensitif lain (team/invite, team/accept, check-status) bila log menunjukkan abuse.
+- [ ] Perluas rate limit ke endpoint sensitif lain (`invoices/[id]/check-status` masih auth-only — tiap panggilan menembak API Midtrans) bila log menunjukkan abuse.
 
 ### P2 — Verifikasi (terpisah dari builder)
 - [ ] **SecurityAnalyzer**: uji regresi multi-user (invite ganda, token kedaluwarsa, race promosi, MEMBER panggil billing/anggota langsung) + axios: SELESAI dihapus.
@@ -49,7 +49,7 @@
 - [ ] **Architect**: rancang ambang pecah `settings`/`InvoiceForm` + pola service untuk domain billing (paling kompleks karena webhook + 2 jalur aktivasi).
 
 ### P3 — Eksternal (di luar kode)
-- [ ] Domain + HTTPS → aktifkan HSTS/CSP yang sudah disiapkan.
+- [ ] Domain + HTTPS → HSTS + CSP sudah ditulis di `next.config.ts`; yang tersisa deploying ke prod + verifikasi `Set-Cookie: Secure` (lihat `docs/DEPLOY-CHECKLIST.md` §4).
 - [ ] Verifikasi domain Resend → evaluasi ulang invite via email.
 - [ ] Keys produksi Midtrans + notification URL.
 - [ ] Kredensial Google OAuth.

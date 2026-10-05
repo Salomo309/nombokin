@@ -44,6 +44,8 @@ No separate BE/FE: UI in `src/app` + `src/components`; backend in `src/app/api/*
 
 ## Deployment (production VPS, ask owner for IPs/credentials — never commit secrets)
 
+Rincian + perintah terverifikasi ada di `docs/DEPLOY-CHECKLIST.md` (tarball, verifikasi isi, `pm2 env 0`, curl header). Ringkas:
+
 1. Tarball excluding `node_modules .next .git .env* uploads public/uploads .opencode`.
 2. Upload to app dir, extract, `npm run build`, `pm2 restart nombokin` (port 3000 behind nginx :80).
 3. Smoke test: `/login` → 200. Prisma CLI needs `DATABASE_URL` in `.env` (not `.env.local`).
