@@ -1,10 +1,20 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthFromRequest } from "@/lib/auth";
 import { requireRole } from "@/lib/guards";
+import { checkRateLimit } from "@/lib/rateLimit";
 import { confirmMidtransOrder } from "@/server/services/paymentService";
 import { prisma } from "@/lib/prisma";
 
 export async function POST(request: NextRequest) {
+  // Setiap panggilan menembak API Midtrans — limit longgar agar polling
+  // halaman settings tetap aman tanpa memblokir pengguna yang baru membayar.
+  const limited = await checkRateLimit(request, {
+    key: "billing-confirm",
+    limit: 30,
+    windowSeconds: 60,
+  });
+  if (limited) return limited;
+
   const auth = await getAuthFromRequest(request);
   if (!auth) return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
 

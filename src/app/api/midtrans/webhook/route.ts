@@ -1,9 +1,19 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { checkRateLimit } from "@/lib/rateLimit";
 import { verifyMidtransSignature } from "@/lib/midtrans";
 import { processPaymentWebhook } from "@/server/services/paymentService";
 
 export async function POST(request: NextRequest) {
+  // Webhook publik tanpa sesi: batasi flood payload invalid sebelum menyentuh
+  // signature check/DB. Limit longgar agar retry resmi Midtrans tidak terpotong.
+  const limited = await checkRateLimit(request, {
+    key: "midtrans-webhook",
+    limit: 120,
+    windowSeconds: 60,
+  });
+  if (limited) return limited;
+
   try {
     const payload = await request.json();
 

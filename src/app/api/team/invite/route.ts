@@ -2,11 +2,20 @@ import { NextRequest, NextResponse } from "next/server";
 import { randomBytes } from "crypto";
 import { requireRole } from "@/lib/guards";
 import { getTenantTier } from "@/lib/guards";
+import { checkRateLimit } from "@/lib/rateLimit";
 import { MAX_TEAM_MEMBERS, INVITE_EXPIRY_DAYS } from "@/lib/team";
 import { prisma } from "@/lib/prisma";
 
 // POST /api/team/invite — OWNER (BUSINESS) membuat link undangan (berlaku 7 hari)
 export async function POST(request: NextRequest) {
+  // Batasi pembuatan link undangan per IP (handler ini membuat token baru tiap dipanggil).
+  const limited = await checkRateLimit(request, {
+    key: "team-invite",
+    limit: 10,
+    windowSeconds: 60,
+  });
+  if (limited) return limited;
+
   const auth = await requireRole(request, ["OWNER", "ADMIN"]);
   if (auth instanceof NextResponse) return auth;
 
