@@ -1,4 +1,5 @@
 import crypto from "crypto";
+import { timingSafeEqualString } from "@/lib/crypto-safe";
 
 const MIDTRANS_SERVER_KEY = process.env.MIDTRANS_SERVER_KEY ?? "";
 const MIDTRANS_CLIENT_KEY = process.env.NEXT_PUBLIC_MIDTRANS_CLIENT_KEY ?? "";
@@ -139,7 +140,9 @@ export function verifyMidtransSignature(
     .createHash("sha512")
     .update(`${orderId}${statusCode}${grossAmount}${serverKey}`)
     .digest("hex");
-  return expected === signatureKey;
+  // Bandingkan constant-time agar penyerang tidak bisa menebak signature byte
+  // demi byte dari waktu respons.
+  return timingSafeEqualString(expected, signatureKey);
 }
 
 // ---- Check if payment is successful ----
