@@ -94,6 +94,9 @@ Belum ada rate limit: `POST /api/invoices/[id]/check-status` (menembak API Midtr
 
 ## 8. Temuan untuk keputusan (bukan untuk diperbaiki diam-diam)
 
+> Keputusan owner (Okt 2026): keempat temuan di bawah **dibiarkan** sebagai keputusan produk.
+> Tidak ada perubahan kode sampai ada instruksi eksplisit.
+
 1. `PATCH/DELETE /api/team/members/[id]` tidak cek tier BUSINESS, padahal `POST /api/team/invite` +
    `GET /api/team/members` mengasumsikan data tim hanya ada di BUSINESS. Risiko rendah (anggota
    tidak bisa dibuat tanpa BISNIS), tapi opticsnya tidak konsisten: gate tidak seragam.
