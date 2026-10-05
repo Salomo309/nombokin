@@ -9,11 +9,13 @@ import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Logo } from "@/components/shared/Logo";
 import { GoogleButton } from "@/components/auth/GoogleButton";
+import { safeRedirectPath } from "@/lib/redirect";
 
 function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const redirect = searchParams.get("redirect") || "/dashboard";
+  // Hanya path internal yang boleh jadi tujuan (anti open-redirect).
+  const redirect = safeRedirectPath(searchParams.get("redirect"));
   const verified = searchParams.get("verified");
   const oauthError = searchParams.get("error");
   const suspended = searchParams.get("suspended");
