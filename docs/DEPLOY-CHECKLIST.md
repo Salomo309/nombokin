@@ -68,6 +68,23 @@ pm2 restart nombokin --update-env
 ```
 
 - Kalau build gagal aneh setelah perubahan dependency: `npm install && rm -rf .next && npm run build`.
+
+### WAJIB: `NEXT_PUBLIC_APP_URL` harus ada **saat `npm run build`**
+
+Next.js meng-inline semua variabel `NEXT_PUBLIC_*` ke dalam bundle saat build. Nilai yang
+dibaca `src/lib/auth.ts:83` saat request datang adalah nilai **saat build**, bukan nilai
+runtime pm2. Kalau build dilakukan tanpa `NEXT_PUBLIC_APP_URL=https://domain`, atribut
+`Secure` TIDAK akan muncul di cookie, berapa pun `pm2 env` diperbarui setelahnya.
+
+```bash
+cd /var/www/nombokin
+grep -E '^NEXT_PUBLIC_APP_URL' .env    # harus https://domain, bukan http://localhost
+npm install && npm run build           # build membaca .env di app dir
+pm2 restart nombokin --update-env
+```
+
+Gejalanya: `pm2 env 0` sudah `https://...` tetapi `set-cookie` tetap tanpa `Secure`.
+Perbaikan: `npm run build` ulang di app dir VPS (jangan membawa `.next` dari mesin lain).
 - `prisma db push` hanya bila `prisma/schema.prisma` berubah; CLI Prisma membaca `DATABASE_URL`
   dari `.env` (bukan `.env.local`).
 
@@ -97,7 +114,7 @@ Kriteria lulus:
 | Cek | Nilai yang diharapkan |
 |---|---|
 | `NODE_ENV` di pm2 | `production` |
-| `set-cookie` | ada atribut `Secure` (butuh `NEXT_PUBLIC_APP_URL` berawalan `https`) |
+| `set-cookie` | ada atribut `Secure` (butuh `NEXT_PUBLIC_APP_URL` berawalan `https` **saat build**) |
 | `Strict-Transport-Security` | `max-age=31536000; includeSubDomains` |
 | `Content-Security-Policy` | ada, tanpa `unsafe-eval` (hanya produksi) |
 | `/login` via HTTPS | 200 |

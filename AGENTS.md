@@ -36,7 +36,7 @@ No separate BE/FE: UI in `src/app` + `src/components`; backend in `src/app/api/*
 
 ## Key behaviors (don't break)
 
-- Auth: 60-min JWT access + 7-day single rotating refresh token (new login kicks old session on refresh). Cookie `secure` follows `NEXT_PUBLIC_APP_URL` scheme — required for HTTP deployments.
+- Auth: 60-min JWT access + 7-day single rotating refresh token (new login kicks old session on refresh). Cookie `secure` follows `NEXT_PUBLIC_APP_URL` scheme. PENTING: `NEXT_PUBLIC_*` di-inline saat `npm run build`, jadi nilai https harus ada di `.env` VPS **sebelum** build — `pm2 env` saja tidak cukup.
 - Subscription activation has TWO idempotent paths sharing `handlePaidSubscriptionOrder()`: Midtrans webhook (`/api/midtrans/webhook`, needs public HTTPS URL configured in dashboard) and fallback `POST /api/billing/confirm` (polls Midtrans status; used by settings page after Snap success).
 - FREE quota = 5 invoices/month counted at creation (including deleted). Invoice edit only when DRAFT. Payment links for INVOICE type only.
 - Tiers: FREE / PRO / BUSINESS. BUSINESS multi-user is NOT implemented yet (marketing copy only).
