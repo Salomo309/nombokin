@@ -10,7 +10,10 @@
     "db:push": "prisma db push",
     "db:seed": "tsx prisma/seed.ts",
     "db:studio": "prisma studio",
-    "db:migrate": "prisma migrate dev"
+    "db:migrate": "prisma migrate dev",
+    "test": "tsx --test tests/*.test.ts",
+    "typecheck": "tsc --noEmit",
+    "db:deploy": "prisma migrate deploy"
   },
   "dependencies": {
     "@prisma/client": "^6.0.0",
@@ -36,7 +39,7 @@
     "jose": "^5.9.0",
     "lucide-react": "^0.460.0",
     "nanoid": "^5.0.8",
-    "next": "^16.3.8",
+    "next": "^16.5.3",
     "pdfmake": "^0.2.12",
     "pino": "^9.5.0",
     "react": "^19.0.0",
@@ -45,7 +48,7 @@
     "recharts": "^2.13.0",
     "resend": "^4.0.0",
     "tailwind-merge": "^2.5.4",
-    "zod": "^3.23.8"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4.3.3",
@@ -61,6 +64,7 @@
     "typescript": "^5"
   },
   "overrides": {
-    "deepmerge-ts": "^8.0.2"
+    "deepmerge-ts": "^8.0.2",
+    "effect": "^3.22.6"
   }
 }
