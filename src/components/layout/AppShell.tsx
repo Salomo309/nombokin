@@ -45,7 +45,8 @@ export function AppShell({ children }: AppShellProps) {
   // lalu redirect ke login jika gagal (mis. sesi sudah kedaluwarsa).
   useEffect(() => {
     const originalFetch = window.fetch.bind(window);
-    let refreshing = false;
+    // Permintaan paralel berbagi satu proses refresh (token sekali pakai).
+    let refreshing: Promise<number> | null = null;
 
     window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
       const res = await originalFetch(input, init);
@@ -57,19 +58,20 @@ export function AppShell({ children }: AppShellProps) {
         !input.includes("/api/auth/login") &&
         !input.includes("/api/auth/refresh")
       ) {
-        if (refreshing) return res;
-        refreshing = true;
         try {
-          const refreshRes = await originalFetch("/api/auth/refresh", {
-            method: "POST",
-          });
-          if (refreshRes.ok) {
+          refreshing ??= originalFetch("/api/auth/refresh", { method: "POST" })
+            .then((r) => r.status)
+            .finally(() => {
+              refreshing = null;
+            });
+          const status = await refreshing;
+          if (status === 200) {
             // Retry request asli dengan access token baru
             return originalFetch(input, init);
           }
           // Refresh 403 = akun dibekukan → arahkan dengan pesan suspended
           const loginUrl =
-            refreshRes.status === 403
+            status === 403
               ? `/login?suspended=1&redirect=${encodeURIComponent(window.location.pathname)}`
               : `/login?redirect=${encodeURIComponent(window.location.pathname)}`;
           router.push(loginUrl);
@@ -78,8 +80,6 @@ export function AppShell({ children }: AppShellProps) {
           router.push(
             `/login?redirect=${encodeURIComponent(window.location.pathname)}`
           );
-        } finally {
-          refreshing = false;
         }
       }
       return res;

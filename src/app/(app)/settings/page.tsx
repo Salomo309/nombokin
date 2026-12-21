@@ -16,6 +16,7 @@ import {
 } from "@/components/ui/select";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { updateProfileAction, updateCompanyAction } from "@/server/actions/settings";
+import { MidtransSettings } from "@/components/settings/MidtransSettings";
 import { PaymentMethodsManager } from "@/components/settings/PaymentMethodsManager";
 import { TeamManager } from "@/components/settings/TeamManager";
 import { getPrice, formatPrice } from "@/lib/pricing";
@@ -114,7 +115,7 @@ function SettingsContent() {
     });
   }
 
-  const handleUpgrade = async (selectedTier: "PRO" | "BUSINESS") => {
+  const handleUpgrade = async (selectedTier: "PRO" | "BUSINESS", interval = billingInterval) => {
     setSaving(true);
     setErrorMsg(null);
     setSuccessMsg(null);
@@ -123,7 +124,7 @@ function SettingsContent() {
       const res = await fetch("/api/billing/upgrade", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ tier: selectedTier, interval: billingInterval }),
+        body: JSON.stringify({ tier: selectedTier, interval }),
       });
 
       if (!res.ok) {
@@ -243,8 +244,9 @@ function SettingsContent() {
     setErrorMsg(null);
 
     try {
-      await updateProfileAction({ name: userName, email: userEmail });
-      setSuccessMsg("Profile updated successfully!");
+      const result = await updateProfileAction({ name: userName, email: userEmail });
+      if (result.ok) setSuccessMsg("Profile updated successfully!");
+      else setErrorMsg(result.error);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Failed to update profile");
     } finally {
@@ -303,12 +305,13 @@ function SettingsContent() {
     setErrorMsg(null);
 
     try {
-      await updateCompanyAction({
+      const result = await updateCompanyAction({
         name: tenantName,
         letterheadSignature: letterheadSignature || undefined,
         watermarkText: watermarkText || undefined,
       });
-      setSuccessMsg("Business branding updated successfully!");
+      if (result.ok) setSuccessMsg("Business branding updated successfully!");
+      else setErrorMsg(result.error);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Failed to update branding");
     } finally {
@@ -585,7 +588,7 @@ function SettingsContent() {
                     <label className="cursor-pointer">
                       <Input
                         type="file"
-                        accept="image/*"
+                        accept="image/png,image/jpeg"
                         onChange={handleLogoUpload}
                         className="hidden"
                         disabled={tier === "FREE" || logoUploading}
@@ -641,6 +644,28 @@ function SettingsContent() {
                   )}
                 </div>
 
+                {tier !== "FREE" && (
+                  <div className="flex flex-col items-center gap-2 rounded-xl border border-border/80 p-4 text-center">
+                    <p className="text-xs text-muted-foreground">
+                      Perpanjang paket {tier === "PRO" ? "PRO" : "BISNIS"}: masa aktif baru ditambahkan ke sisa yang ada.
+                    </p>
+                    <div className="flex flex-wrap justify-center gap-2">
+                      {(["MONTHLY", "YEARLY"] as const).map((interval) => (
+                        <Button
+                          key={interval}
+                          size="sm"
+                          variant="outline"
+                          disabled={saving}
+                          onClick={() => handleUpgrade(tier as "PRO" | "BUSINESS", interval)}
+                        >
+                          {formatPrice(getPrice(tier as "PRO" | "BUSINESS", interval))}
+                          {interval === "MONTHLY" ? " /bulan" : " /tahun"}
+                        </Button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 {tier !== "BUSINESS" && (
                   <div className="space-y-6">
                     {tier === "PRO" && (
@@ -668,7 +693,7 @@ function SettingsContent() {
                         onClick={() => setBillingInterval("YEARLY")}
                         className="text-xs"
                       >
-                        Bayar Tahunan (Diskon 15%)
+                        Bayar Tahunan (hemat ±15%)
                       </Button>
                     </div>
 
@@ -770,12 +795,15 @@ function SettingsContent() {
               <CardHeader>
                 <CardTitle className="text-lg">Pembayaran Manual</CardTitle>
                 <CardDescription className="text-xs">
-                  Daftarkan rekening bank & QRIS tokomu. Klien bisa transfer langsung tanpa Midtrans,
-                  lalu konfirmasi — kamu verifikasi di halaman Pembayaran.
+                  Hubungkan Midtrans untuk pembayaran online otomatis, atau daftarkan rekening & QRIS
+                  untuk transfer manual yang kamu verifikasi di halaman Pembayaran.
                 </CardDescription>
               </CardHeader>
               <CardContent>
-                <PaymentMethodsManager />
+                <div className="space-y-6">
+                  {userRole !== "MEMBER" && <MidtransSettings tier={tier} />}
+                  <PaymentMethodsManager />
+                </div>
               </CardContent>
             </Card>
           </TabsContent>

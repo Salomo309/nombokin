@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
-import { getAuthFromRequest } from "@/lib/auth";
+import { getAuthFromRequest, startSession } from "@/lib/auth";
+import { checkRateLimit } from "@/lib/rateLimit";
 import { changePasswordSchema } from "@/lib/validators";
 import { sendPasswordChangedEmail } from "@/lib/resend";
 
@@ -14,6 +15,11 @@ export async function POST(request: NextRequest) {
         { status: 401 }
       );
     }
+
+    const limited = await checkRateLimit(request, {
+      key: "change-password", limit: 5, windowSeconds: 300, identifier: auth.userId,
+    });
+    if (limited) return limited;
 
     const body = await request.json();
     const parsed = changePasswordSchema.safeParse(body);
@@ -32,8 +38,8 @@ export async function POST(request: NextRequest) {
 
     if (!user || !user.passwordHash) {
       return NextResponse.json(
-        { error: "User not found" },
-        { status: 404 }
+        { error: "This account has no password yet. Use 'Lupa password' on the sign-in page." },
+        { status: 400 }
       );
     }
 
@@ -50,10 +56,10 @@ export async function POST(request: NextRequest) {
 
     const passwordHash = await bcrypt.hash(newPassword, 12);
 
-    // Reset refreshToken agar sesi perangkat lain harus login ulang
-    await prisma.user.update({
+    // Naikkan versi sesi: perangkat lain langsung keluar.
+    const updated = await prisma.user.update({
       where: { id: user.id },
-      data: { passwordHash, refreshToken: null },
+      data: { passwordHash, sessionVersion: { increment: 1 } },
     });
 
     await sendPasswordChangedEmail({
@@ -61,7 +67,9 @@ export async function POST(request: NextRequest) {
       customerName: user.name,
     });
 
-    return NextResponse.json({ ok: true });
+    const response = NextResponse.json({ ok: true });
+    await startSession(response, updated);
+    return response;
   } catch (err) {
     console.error("[Auth/ChangePassword]", err);
     return NextResponse.json(

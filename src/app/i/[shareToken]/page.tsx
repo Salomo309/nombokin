@@ -57,6 +57,8 @@ interface PublicInvoice {
     }>;
   };
   hasPendingManual?: boolean;
+  payable: boolean;
+  canPayOnline: boolean;
 }
 
 export default function PublicInvoicePage() {
@@ -70,6 +72,7 @@ export default function PublicInvoicePage() {
   const [confirming, setConfirming] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [methodId, setMethodId] = useState("");
 
   useEffect(() => {
     async function loadInvoice() {
@@ -108,11 +111,11 @@ export default function PublicInvoicePage() {
         window.location.href = data.paymentUrl;
       } else {
         const errorData = await res.json();
-        setError(errorData.error || "Failed to process payment");
+        toast({ variant: "destructive", title: errorData.error || "Failed to process payment" });
       }
     } catch (err) {
       console.error(err);
-      setError("Server connection error.");
+      toast({ variant: "destructive", title: "Server connection error." });
     } finally {
       setPaying(false);
     }
@@ -131,11 +134,10 @@ export default function PublicInvoicePage() {
     if (!invoice) return;
     setConfirming(true);
     try {
-      const firstMethod = invoice.tenant.paymentMethods?.[0];
       const res = await fetch(`/api/i/${shareToken}/confirm-manual`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ paymentMethodId: firstMethod?.id }),
+        body: JSON.stringify({ paymentMethodId: methodId || invoice.tenant.paymentMethods?.[0]?.id }),
       });
       const data = await res.json();
       if (res.ok) {
@@ -201,7 +203,7 @@ export default function PublicInvoicePage() {
   const manualMethods = invoice.tenant.paymentMethods ?? [];
   const manualBanks = manualMethods.filter((m) => m.type === "BANK_TRANSFER");
   const manualQris = manualMethods.find((m) => m.type === "CUSTOM_QRIS");
-  const canPayOnline = invoice.tenant.subscription?.tier !== "FREE";
+  const { payable, canPayOnline } = invoice;
 
   return (
     <div className="min-h-screen bg-[#FAF7F2] dark:bg-background text-foreground font-sans px-4 py-8 md:py-16">
@@ -214,6 +216,8 @@ export default function PublicInvoicePage() {
             number={invoice.number}
             tenantName={invoice.tenant.name}
             letterheadSignature={invoice.tenant.letterheadSignature || ""}
+            logoUrl={invoice.tenant.logoUrl}
+            watermarkText={invoice.tenant.watermarkText}
             customerName={invoice.customer?.name}
             customerCompany={invoice.customer?.company || ""}
             customerEmail={invoice.customer?.email || ""}
@@ -254,7 +258,7 @@ export default function PublicInvoicePage() {
               </div>
 
               <div className="space-y-3">
-                {!isPaid && !isQuotation && canPayOnline && (
+                {canPayOnline && (
                   <Button
                     onClick={handlePay}
                     disabled={paying}
@@ -266,7 +270,7 @@ export default function PublicInvoicePage() {
                       </>
                     ) : (
                       <>
-                        <CreditCard className="h-4.5 w-4.5" /> Bayar Sekarang (QRIS)
+                        <CreditCard className="h-4.5 w-4.5" /> Bayar Sekarang
                       </>
                     )}
                   </Button>
@@ -274,7 +278,9 @@ export default function PublicInvoicePage() {
 
                 {!isPaid && !isQuotation && !canPayOnline && (
                   <div className="rounded-lg bg-secondary/40 border border-border/60 p-3.5 text-xs text-muted-foreground leading-normal text-center">
-                    Pembayaran online belum diaktifkan untuk tagihan ini. Hubungi penyedia jasa untuk info pembayaran.
+                    {payable
+                      ? "Pembayaran online belum diaktifkan untuk tagihan ini. Hubungi penyedia jasa untuk info pembayaran."
+                      : "Tagihan ini belum dapat dibayar. Hubungi penyedia jasa."}
                   </div>
                 )}
 
@@ -290,7 +296,7 @@ export default function PublicInvoicePage() {
           </Card>
 
           {/* Transfer Manual (tanpa Midtrans) */}
-          {!isPaid && !isQuotation && manualMethods.length > 0 && (
+          {payable && manualMethods.length > 0 && (
             <Card className="border border-border shadow-xs bg-card">
               <CardHeader className="pb-4">
                 <CardTitle className="text-base">Transfer Manual</CardTitle>
@@ -330,6 +336,23 @@ export default function PublicInvoicePage() {
                     </p>
                     <img src={manualQris.qrisImageUrl} alt="QRIS" className="h-48 w-48 object-contain rounded-md bg-white" />
                   </div>
+                )}
+
+                {!confirmed && manualMethods.length > 1 && (
+                  <label className="block space-y-1 text-[11px] font-semibold text-muted-foreground">
+                    Saya transfer ke
+                    <select
+                      value={methodId || manualMethods[0].id}
+                      onChange={(e) => setMethodId(e.target.value)}
+                      className="w-full rounded-md border border-border bg-card px-2 py-1.5 text-xs text-foreground"
+                    >
+                      {manualMethods.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.type === "CUSTOM_QRIS" ? "QRIS" : `${m.bankName} ${m.accountNumber}`}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
                 )}
 
                 {confirmed ? (

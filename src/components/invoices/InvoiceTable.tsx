@@ -88,7 +88,11 @@ export function InvoiceTable({ invoices, type, onRefresh }: InvoiceTableProps) {
     });
     if (!ok) return;
     try {
-      await softDeleteInvoiceAction(id);
+      const result = await softDeleteInvoiceAction(id);
+      if (!result.ok) {
+        toast({ variant: "destructive", title: result.error });
+        return;
+      }
       toast({
         variant: "success",
         title: "Document deleted successfully",
@@ -105,7 +109,12 @@ export function InvoiceTable({ invoices, type, onRefresh }: InvoiceTableProps) {
 
   const handleDuplicate = async (id: string) => {
     try {
-      const duplicated = await duplicateInvoiceAction(id);
+      const result = await duplicateInvoiceAction(id);
+      if (!result.ok) {
+        toast({ variant: "destructive", title: result.error });
+        return;
+      }
+      const duplicated = result.data;
       router.push(type === "INVOICE" ? `/invoices/${duplicated.id}/edit` : `/quotations/${duplicated.id}/edit`);
       router.refresh();
     } catch (err) {
@@ -118,7 +127,12 @@ export function InvoiceTable({ invoices, type, onRefresh }: InvoiceTableProps) {
 
   const handleConvert = async (id: string) => {
     try {
-      const invoice = await convertQuotationToInvoiceAction(id);
+      const result = await convertQuotationToInvoiceAction(id);
+      if (!result.ok) {
+        toast({ variant: "destructive", title: result.error });
+        return;
+      }
+      const invoice = result.data;
       router.push(`/invoices/${invoice.id}`);
       router.refresh();
     } catch (err) {

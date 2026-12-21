@@ -42,5 +42,5 @@ prisma/*.db
 prisma/*.db-journal
 
 # Uploads (local dev)
-uploads/
+/uploads/
 public/uploads/

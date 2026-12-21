@@ -1,8 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { randomBytes } from "crypto";
 import { getAuthFromRequest } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { sendVerificationEmail } from "@/lib/resend";
+import { issueEmailVerification } from "@/server/services/authService";
 import { checkRateLimit } from "@/lib/rateLimit";
 
 export async function POST(request: NextRequest) {
@@ -34,22 +33,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const verificationToken = randomBytes(32).toString("hex");
-    const verificationTokenExpiresAt = new Date(
-      Date.now() + 24 * 60 * 60 * 1000
-    );
-
-    await prisma.user.update({
-      where: { id: user.id },
-      data: { verificationToken, verificationTokenExpiresAt },
-    });
-
-    const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? request.nextUrl.origin;
-    await sendVerificationEmail({
-      to: user.email,
-      name: user.name,
-      verifyUrl: `${appUrl}/api/auth/verify-email?token=${verificationToken}`,
-    });
+    await issueEmailVerification(user);
 
     return NextResponse.json({ ok: true });
   } catch (err) {

@@ -19,6 +19,8 @@ function LoginForm() {
   const verified = searchParams.get("verified");
   const oauthError = searchParams.get("error");
   const suspended = searchParams.get("suspended");
+  const invited = searchParams.get("invited");
+  const reset = searchParams.get("reset");
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -108,6 +110,16 @@ function LoginForm() {
                 </span>
               </div>
             )}
+            {(invited === "1" || reset === "1") && (
+              <div className="flex items-center gap-2 rounded-lg bg-green-50 border border-green-200/50 p-3.5 text-xs text-green-700">
+                <CheckCircle2 className="h-4.5 w-4.5 shrink-0" />
+                <span>
+                  {invited === "1"
+                    ? "Akun anggota berhasil dibuat. Silakan masuk."
+                    : "Password berhasil diubah. Silakan masuk."}
+                </span>
+              </div>
+            )}
             {suspended === "1" && (
               <div className="flex items-center gap-2 rounded-lg bg-red-50 border border-red-200/50 p-3.5 text-xs text-red-700">
                 <AlertCircle className="h-4.5 w-4.5 shrink-0" />
@@ -167,6 +179,12 @@ function LoginForm() {
                   />
                 </div>
               </div>
+
+              <p className="text-right text-xs">
+                <Link href="/forgot-password" className="font-semibold text-primary hover:underline">
+                  Lupa password?
+                </Link>
+              </p>
 
               <Button type="submit" disabled={loading} className="w-full shadow-xs">
                 {loading ? "Memproses..." : "Masuk ke Dasbor"}

@@ -84,7 +84,11 @@ export default function CustomersPage() {
     });
     if (!ok) return;
     try {
-      await deleteCustomerAction(id);
+      const result = await deleteCustomerAction(id);
+      if (!result.ok) {
+        toast({ variant: "destructive", title: result.error });
+        return;
+      }
       toast({ variant: "success", title: "Customer deleted successfully" });
       loadCustomers();
     } catch (err) {
@@ -97,22 +101,19 @@ export default function CustomersPage() {
     if (!name) return;
 
     try {
-      if (editingCustomer) {
-        await updateCustomerAction(editingCustomer.id, {
-          name,
-          company: company || undefined,
-          email: email || undefined,
-          whatsapp: whatsapp || undefined,
-          notes: notes || undefined,
-        });
-      } else {
-        await createCustomerAction({
-          name,
-          company: company || undefined,
-          email: email || undefined,
-          whatsapp: whatsapp || undefined,
-          notes: notes || undefined,
-        });
+      const input = {
+        name,
+        company: company || undefined,
+        email: email || undefined,
+        whatsapp: whatsapp || undefined,
+        notes: notes || undefined,
+      };
+      const result = editingCustomer
+        ? await updateCustomerAction(editingCustomer.id, input)
+        : await createCustomerAction(input);
+      if (!result.ok) {
+        toast({ variant: "destructive", title: result.error });
+        return;
       }
       setIsDialogOpen(false);
       toast({

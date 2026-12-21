@@ -4,6 +4,7 @@ import { requireRole } from "@/lib/guards";
 import { checkRateLimit } from "@/lib/rateLimit";
 import { confirmMidtransOrder } from "@/server/services/paymentService";
 import { prisma } from "@/lib/prisma";
+import { errorResponse } from "@/lib/errors";
 
 export async function POST(request: NextRequest) {
   // Setiap panggilan menembak API Midtrans — limit longgar agar polling
@@ -49,8 +50,6 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ paid: true });
   } catch (err) {
-    console.error("[BillingConfirm/POST]", err);
-    const message = err instanceof Error ? err.message : "Failed to verify payment";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return errorResponse(err, "[BillingConfirm/POST]", "Failed to verify payment");
   }
 }

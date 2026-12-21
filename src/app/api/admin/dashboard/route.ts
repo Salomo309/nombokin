@@ -19,11 +19,11 @@ export async function GET(request: NextRequest) {
   const [totalRevenue, revenueThisMonth, totalUsers, totalTenants, totalInvoices, totalPayments, recentPayments, invoiceBreakdown, tierBreakdown, revenueByMonthData] =
     await Promise.all([
       prisma.payment.aggregate({
-        where: { status: "SUCCESS" },
+        where: { status: "SUCCESS", type: "SUBSCRIPTION" },
         _sum: { amount: true },
       }),
       prisma.payment.aggregate({
-        where: { status: "SUCCESS", createdAt: { gte: startOfMonth } },
+        where: { status: "SUCCESS", type: "SUBSCRIPTION", createdAt: { gte: startOfMonth } },
         _sum: { amount: true },
       }),
       prisma.user.count(),
@@ -31,7 +31,7 @@ export async function GET(request: NextRequest) {
       prisma.invoice.count({ where: { isDeleted: false } }),
       prisma.payment.count(),
       prisma.payment.findMany({
-        where: { status: "SUCCESS" },
+        where: { status: "SUCCESS", type: "SUBSCRIPTION" },
         orderBy: { createdAt: "desc" },
         take: 10,
         include: { tenant: { select: { name: true } } },
@@ -47,7 +47,7 @@ export async function GET(request: NextRequest) {
         _count: true,
       }),
       prisma.payment.findMany({
-        where: { status: "SUCCESS", createdAt: { gte: new Date(now.getFullYear(), now.getMonth() - 5, 1) } },
+        where: { status: "SUCCESS", type: "SUBSCRIPTION", createdAt: { gte: new Date(now.getFullYear(), now.getMonth() - 5, 1) } },
         select: { amount: true, createdAt: true },
       }),
     ]);

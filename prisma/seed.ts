@@ -3,8 +3,20 @@ import bcrypt from "bcryptjs";
 
 const prisma = new PrismaClient();
 
+const SEED_EMAILS = ["raka@studioraka.id", "maya@agensikata.id", "admin@nombokin.com"];
+
 async function main() {
   console.log("🌱 Memulai seed database Nombokin...");
+
+  // Seed MENGHAPUS data. Tolak bila database berisi akun selain akun contoh.
+  const realUsers = await prisma.user.count({
+    where: { email: { notIn: SEED_EMAILS } },
+  });
+  if (process.env.SEED_ALLOW_DESTRUCTIVE !== "1" && (process.env.NODE_ENV === "production" || realUsers > 0)) {
+    throw new Error(
+      `Seed dibatalkan: ada ${realUsers} akun non-contoh. Set SEED_ALLOW_DESTRUCTIVE=1 bila benar ingin menghapus semuanya.`
+    );
+  }
 
   // Clean up existing seed data
   await prisma.webhookEvent.deleteMany();

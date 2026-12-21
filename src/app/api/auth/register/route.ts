@@ -1,15 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
-import { randomBytes } from "crypto";
 import { prisma } from "@/lib/prisma";
-import {
-  signAccessToken,
-  signRefreshToken,
-  setAuthCookies,
-} from "@/lib/auth";
+import { startSession } from "@/lib/auth";
+import { findUserByEmail, issueEmailVerification } from "@/server/services/authService";
 import { registerSchema } from "@/lib/validators";
 import { slugify } from "@/lib/utils";
-import { sendVerificationEmail } from "@/lib/resend";
 import { checkRateLimit } from "@/lib/rateLimit";
 
 export async function POST(request: NextRequest) {
@@ -34,7 +29,7 @@ export async function POST(request: NextRequest) {
     const { name, email, password, tenantName } = parsed.data;
 
     // Check if email already exists
-    const existing = await prisma.user.findUnique({ where: { email } });
+    const existing = await findUserByEmail(email);
     if (existing) {
       return NextResponse.json(
         { error: "Email is already registered" },
@@ -43,17 +38,13 @@ export async function POST(request: NextRequest) {
     }
 
     // Generate unique slug
-    let slug = slugify(tenantName);
+    let slug = slugify(tenantName) || "business";
     const existingSlug = await prisma.tenant.findUnique({ where: { slug } });
     if (existingSlug) {
       slug = `${slug}-${Date.now().toString(36)}`;
     }
 
     const passwordHash = await bcrypt.hash(password, 12);
-    const verificationToken = randomBytes(32).toString("hex");
-    const verificationTokenExpiresAt = new Date(
-      Date.now() + 24 * 60 * 60 * 1000
-    );
 
     // Create tenant + user + subscription in transaction
     const { user, tenant } = await prisma.$transaction(async (tx) => {
@@ -68,8 +59,6 @@ export async function POST(request: NextRequest) {
           name,
           passwordHash,
           role: "OWNER",
-          verificationToken,
-          verificationTokenExpiresAt,
         },
       });
 
@@ -80,28 +69,8 @@ export async function POST(request: NextRequest) {
       return { user, tenant };
     });
 
-    // Send verification email (non-blocking failure is fine)
-    const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? request.nextUrl.origin;
-    await sendVerificationEmail({
-      to: user.email,
-      name: user.name,
-      verifyUrl: `${appUrl}/api/auth/verify-email?token=${verificationToken}`,
-    });
-
-    // Issue tokens
-    const accessToken = await signAccessToken({
-      userId: user.id,
-      tenantId: tenant.id,
-      email: user.email,
-      role: user.role,
-    });
-    const refreshToken = await signRefreshToken(user.id);
-
-    // Store refresh token
-    await prisma.user.update({
-      where: { id: user.id },
-      data: { refreshToken },
-    });
+    // Kegagalan kirim email tidak membatalkan pendaftaran.
+    await issueEmailVerification(user);
 
     const response = NextResponse.json(
       {
@@ -117,7 +86,7 @@ export async function POST(request: NextRequest) {
       { status: 201 }
     );
 
-    await setAuthCookies(response, accessToken, refreshToken);
+    await startSession(response, user);
     return response;
   } catch (err) {
     console.error("[Auth/Register]", err);

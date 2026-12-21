@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthFromRequest } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { effectiveTier } from "@/lib/subscription";
 
 export async function GET(request: NextRequest) {
   const auth = await getAuthFromRequest(request);
@@ -32,8 +33,11 @@ export async function GET(request: NextRequest) {
       name: user.tenant.name,
       slug: user.tenant.slug,
       logoUrl: user.tenant.logoUrl,
+      letterheadSignature: user.tenant.letterheadSignature,
+      watermarkText: user.tenant.watermarkText,
+      onlinePaymentReady: !!user.tenant.midtransServerKeyEnc,
       subscription: {
-        tier: user.tenant.subscription?.tier ?? "FREE",
+        tier: effectiveTier(user.tenant.subscription),
         status: user.tenant.subscription?.status ?? "ACTIVE",
         currentPeriodEnd: user.tenant.subscription?.currentPeriodEnd,
       },

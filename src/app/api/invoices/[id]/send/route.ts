@@ -3,6 +3,8 @@ import { getAuthFromRequest } from "@/lib/auth";
 import { markInvoiceSent } from "@/server/services/invoiceService";
 import { prisma } from "@/lib/prisma";
 import { buildWhatsAppLink } from "@/lib/utils";
+import { appUrl } from "@/lib/appUrl";
+import { errorResponse } from "@/lib/errors";
 
 export async function POST(
   request: NextRequest,
@@ -16,14 +18,14 @@ export async function POST(
     await markInvoiceSent(id, auth.tenantId);
 
     const invoice = await prisma.invoice.findFirst({
-      where: { id, tenantId: auth.tenantId },
+      where: { id, tenantId: auth.tenantId, isDeleted: false },
       include: { customer: true, tenant: true },
     });
 
     if (!invoice) return NextResponse.json({ error: "Invoice not found" }, { status: 404 });
 
-    const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000";
-    const shareLink = `${appUrl}/i/${invoice.shareToken}`;
+    const base = appUrl();
+    const shareLink = `${base}/i/${invoice.shareToken}`;
 
     let waLink: string | null = null;
     if (invoice.customer?.whatsapp) {
@@ -33,7 +35,6 @@ export async function POST(
 
     return NextResponse.json({ success: true, shareLink, waLink });
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Failed to send invoice";
-    return NextResponse.json({ error: message }, { status: 400 });
+    return errorResponse(err, "[Send/POST]", "Failed to send invoice");
   }
 }

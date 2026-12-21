@@ -3,6 +3,7 @@ import { getAuthFromRequest } from "@/lib/auth";
 import { requireRole } from "@/lib/guards";
 import { createUpgradeOrder } from "@/server/services/subscriptionService";
 import { prisma } from "@/lib/prisma";
+import { errorResponse } from "@/lib/errors";
 import type { BillingInterval, PaidTier } from "@/lib/pricing";
 
 export async function POST(request: NextRequest) {
@@ -47,8 +48,6 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json(order);
   } catch (err) {
-    console.error("[BillingUpgrade/POST]", err);
-    const message = err instanceof Error ? err.message : "Failed to process subscription";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return errorResponse(err, "[BillingUpgrade/POST]", "Failed to process subscription");
   }
 }

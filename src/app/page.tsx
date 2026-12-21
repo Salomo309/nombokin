@@ -93,7 +93,7 @@ const features = [
 const faqItems = [
   {
     q: "Apakah saya harus punya akun Midtrans sendiri?",
-    a: "Ya. Kamu cukup mendaftar di Midtrans (mode sandbox dulu untuk uji coba), ambil API key, lalu tempel di halaman Pengaturan. Uang dari klien langsung ditransfer ke rekening bankmu oleh Midtrans — Nombokin tidak pernah menyentuh uangmu.",
+    a: "Untuk pembayaran online, ya. Daftar di Midtrans (mode sandbox dulu untuk uji coba), ambil API key, lalu tempel di Pengaturan → Pembayaran. Uang dari klien masuk ke akun Midtrans-mu — Nombokin tidak pernah menyentuh uangmu. Transfer manual bisa dipakai tanpa akun Midtrans.",
   },
   {
     q: "Berapa biaya transaksi untuk QRIS?",
@@ -556,7 +556,7 @@ export default function LandingPage() {
               <ul className="flex-1 space-y-3 text-sm text-muted-foreground">
                 <li className="flex items-start gap-2.5"><Check className="mt-0.5 h-4 w-4 shrink-0 text-primary" /> Semua fitur PRO</li>
                 <li className="flex items-start gap-2.5"><Check className="mt-0.5 h-4 w-4 shrink-0" /> Hingga 5 user tim</li>
-                <li className="flex items-start gap-2.5"><Check className="mt-0.5 h-4 w-4 shrink-0" /> Hak akses per anggota</li>
+                <li className="flex items-start gap-2.5"><Check className="mt-0.5 h-4 w-4 shrink-0" /> Peran Pemilik &amp; Anggota</li>
                 <li className="flex items-start gap-2.5"><Check className="mt-0.5 h-4 w-4 shrink-0" /> Prioritas dukungan WhatsApp</li>
               </ul>
               <Button asChild variant="outline" className="mt-8 w-full">
@@ -565,63 +565,6 @@ export default function LandingPage() {
               </div>
               </TiltCard>
             </Reveal>
-          </div>
-        </div>
-      </section>
-
-      {/* TESTIMONI */}
-      <section className="border-t border-border bg-muted/20 px-6 py-20 md:py-28">
-        <div className="mx-auto max-w-[1180px]">
-          <Reveal className="mb-14 flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
-            <h2 className="max-w-md font-serif text-3xl font-bold tracking-tight md:text-5xl">
-              Dipakai freelancer yang muak dengan administrasi.
-            </h2>
-            <p className="max-w-xs text-sm leading-relaxed text-muted-foreground">
-              Alur tagihan manual menghabiskan waktu paling banyak di akhir proyek.
-              Inilah yang berubah setelah pakai Nombokin.
-            </p>
-          </Reveal>
-
-          <div className="grid grid-cols-1 gap-px border border-border bg-border md:grid-cols-3">
-            {[
-              {
-                quote:
-                  "Dulu kirim PDF lewat WA, lalu nunggu klien transfer manual dan konfirmasi. Sekarang cukup kirim link, klien scan QRIS, langsung lunas. Tidak ada lagi tagihan yang nyangkut.",
-                name: "Raka Pratama",
-                role: "Desainer UI/UX · Jakarta",
-                project: "Klien web agency, 12 invoice/bulan",
-              },
-              {
-                quote:
-                  "Kami jalan dengan 30+ klien konten. Konversi penawaran ke invoice langsung menghilangkan pekerjaan admin yang paling membosankan — saya tidak perlu menyusun ulang tabel harga setiap bulan.",
-                name: "Maya Sari",
-                role: "Co-founder agensi konten · Bandung",
-                project: "Tim 4 orang, paket BISNIS",
-              },
-              {
-                quote:
-                  "Yang paling penting buat saya status pembayarannya. Klien luar kota bayar dua minggu lagi — saya tidak perlu tanya-tanya sudah dibayar atau belum, sistem yang kasih tahu.",
-                name: "Budi Santoso",
-                role: "Fullstack developer · Surabaya",
-                project: "Klien tetap, tagihan Rp 10–20 jt",
-              },
-            ].map((t, idx) => (
-              <Reveal key={t.name} delay={idx * 0.1} className="bg-card">
-                <figure className="flex h-full flex-col gap-5 bg-card p-7">
-                <div className="font-serif text-5xl leading-none text-primary">“</div>
-                <blockquote className="flex-1 text-sm leading-relaxed text-foreground/90">
-                  {t.quote}
-                </blockquote>
-                <figcaption className="border-t border-border pt-4">
-                  <p className="text-sm font-semibold">{t.name}</p>
-                  <p className="mt-0.5 font-mono text-[10px] uppercase tracking-[0.15em] text-muted-foreground">
-                    {t.role}
-                  </p>
-                  <p className="mt-2 text-xs text-muted-foreground">{t.project}</p>
-                </figcaption>
-                </figure>
-              </Reveal>
-            ))}
           </div>
         </div>
       </section>
@@ -704,6 +647,8 @@ export default function LandingPage() {
                   <li><Link href="/login" className="text-foreground/80 transition-colors hover:text-foreground">Masuk</Link></li>
                   <li><Link href="/register" className="text-foreground/80 transition-colors hover:text-foreground">Daftar</Link></li>
                   <li><Link href="/settings" className="text-foreground/80 transition-colors hover:text-foreground">Pengaturan</Link></li>
+                  <li><Link href="/privacy" className="text-foreground/80 transition-colors hover:text-foreground">Kebijakan Privasi</Link></li>
+                  <li><Link href="/terms" className="text-foreground/80 transition-colors hover:text-foreground">Syarat Layanan</Link></li>
                 </ul>
               </div>
               <div>

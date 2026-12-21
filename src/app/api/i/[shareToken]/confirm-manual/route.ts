@@ -1,5 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { checkRateLimit } from "@/lib/rateLimit";
+import { isPayable } from "@/lib/invoiceStatus";
+import { invalidatePaymentCaches } from "@/server/services/paymentService";
 
 // POST /api/i/[shareToken]/confirm-manual — klien mengonfirmasi sudah transfer manual.
 // Status invoice TIDAK langsung lunas; tercatat sebagai payment PENDING untuk diverifikasi merchant.
@@ -7,6 +10,8 @@ export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ shareToken: string }> }
 ) {
+  const limited = await checkRateLimit(request, { key: "confirm-manual", limit: 10, windowSeconds: 60 });
+  if (limited) return limited;
   const { shareToken } = await params;
 
   try {
@@ -27,6 +32,10 @@ export async function POST(
 
     if (invoice.status === "PAID") {
       return NextResponse.json({ ok: true, alreadyPaid: true });
+    }
+
+    if (!isPayable(invoice.status)) {
+      return NextResponse.json({ error: "This invoice cannot be paid" }, { status: 400 });
     }
 
     // Idempoten: satu konfirmasi pending per invoice cukup
@@ -75,6 +84,7 @@ export async function POST(
       },
     });
 
+    await invalidatePaymentCaches(invoice.tenantId);
     return NextResponse.json({ ok: true });
   } catch (err) {
     console.error("[ConfirmManual/POST]", err);

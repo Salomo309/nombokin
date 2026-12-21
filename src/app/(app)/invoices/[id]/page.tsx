@@ -30,6 +30,7 @@ import {
 } from "@/components/invoices/DocumentDetail";
 import { formatRupiah, STATUS_LABELS } from "@/lib/utils";
 import { softDeleteInvoiceAction, duplicateInvoiceAction } from "@/server/actions/invoice";
+import { allowedStatuses, isPayable } from "@/lib/invoiceStatus";
 
 interface InvoiceDetail extends DocumentData {
   subtotal: number;
@@ -191,7 +192,11 @@ export default function InvoiceDetailPage() {
     });
     if (!ok) return;
     try {
-      await softDeleteInvoiceAction(invoice.id);
+      const result = await softDeleteInvoiceAction(invoice.id);
+      if (!result.ok) {
+        toast({ variant: "destructive", title: result.error });
+        return;
+      }
       toast({ variant: "success", title: "Invoice deleted successfully" });
       router.push("/invoices");
       router.refresh();
@@ -206,7 +211,12 @@ export default function InvoiceDetailPage() {
   const handleDuplicate = async () => {
     if (!invoice) return;
     try {
-      const duplicated = await duplicateInvoiceAction(invoice.id);
+      const result = await duplicateInvoiceAction(invoice.id);
+      if (!result.ok) {
+        toast({ variant: "destructive", title: result.error });
+        return;
+      }
+      const duplicated = result.data;
       router.push(`/invoices/${duplicated.id}/edit`);
       router.refresh();
     } catch (err) {
@@ -219,6 +229,14 @@ export default function InvoiceDetailPage() {
 
   const handleStatusChange = async (status: string) => {
     if (!invoice || status === invoice.status) return;
+    if (status === "PAID") {
+      const ok = await confirm({
+        title: "Mark as paid?",
+        description: "Status lunas bersifat final: invoice tidak bisa diubah atau dihapus lagi.",
+        confirmLabel: "Mark as paid",
+      });
+      if (!ok) return;
+    }
     setChangingStatus(true);
     try {
       const res = await fetch(`/api/invoices/${id}/status`, {
@@ -273,7 +291,7 @@ export default function InvoiceDetailPage() {
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            {Object.keys(STATUS_LABELS).map((status) => (
+            {[invoice.status, ...allowedStatuses(invoice.status, "INVOICE")].map((status) => (
               <SelectItem key={status} value={status}>
                 {STATUS_LABELS[status]}
               </SelectItem>
@@ -304,6 +322,7 @@ export default function InvoiceDetailPage() {
         {/* RIGHT: Actions & Info sidebar */}
         <div className="lg:col-span-4 space-y-6">
           {/* Payment Link Card */}
+          {(!isPaid || invoice.midtransPaymentUrl) && (
           <Card>
             <CardHeader className="pb-4">
               <CardTitle className="text-sm">Link Pembayaran</CardTitle>
@@ -340,16 +359,15 @@ export default function InvoiceDetailPage() {
                     </Button>
                   )}
 
-                  {!isPaid && (
-                    <Button
-                      onClick={handleRemind}
-                      disabled={reminding}
-                      variant="outline"
-                      className="w-full gap-2 text-xs"
-                    >
-                      <BellRing className="h-4 w-4" /> {reminding ? "Mengirim..." : "Kirim Pengingat Ulang"}
-                    </Button>
-                  )}
+                </div>
+              ) : !invoice.tenant.onlinePaymentReady && invoice.tenant.subscription?.tier !== "FREE" ? (
+                <div className="space-y-3">
+                  <p className="rounded-lg bg-secondary/40 border border-border/60 p-3.5 text-xs text-muted-foreground">
+                    Hubungkan akun Midtrans Anda agar klien bisa membayar online.
+                  </p>
+                  <Button asChild variant="outline" className="w-full gap-2 text-xs">
+                    <Link href="/settings?tab=pembayaran">Atur Midtrans</Link>
+                  </Button>
                 </div>
               ) : invoice.tenant.subscription?.tier === "FREE" ? (
                 <div className="space-y-3">
@@ -379,8 +397,19 @@ export default function InvoiceDetailPage() {
                   </Button>
                 </div>
               )}
+              {isPayable(invoice.status) && (
+                <Button
+                  onClick={handleRemind}
+                  disabled={reminding}
+                  variant="outline"
+                  className="w-full gap-2 text-xs"
+                >
+                  <BellRing className="h-4 w-4" /> {reminding ? "Mengirim..." : "Kirim Pengingat Ulang"}
+                </Button>
+              )}
             </CardContent>
           </Card>
+          )}
 
           <ShareCard
             title="Bagikan Invoice"

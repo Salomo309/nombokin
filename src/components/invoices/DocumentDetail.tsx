@@ -34,6 +34,9 @@ export interface DocumentData {
   tenant: {
     name: string;
     letterheadSignature?: string | null;
+    logoUrl?: string | null;
+    watermarkText?: string;
+    onlinePaymentReady?: boolean;
     subscription?: {
       tier: string;
     } | null;
@@ -101,6 +104,8 @@ export function DocumentPreview({ type, doc }: { type: "INVOICE" | "QUOTATION"; 
         number={doc.number}
         tenantName={doc.tenant.name}
         letterheadSignature={doc.tenant.letterheadSignature || ""}
+        logoUrl={doc.tenant.logoUrl}
+        watermarkText={doc.tenant.watermarkText}
         customerName={doc.customer?.name}
         customerCompany={doc.customer?.company || ""}
         customerEmail={doc.customer?.email || ""}
@@ -171,8 +176,10 @@ export function ShareCard({ title, docId, shareToken, sending, onSendWA }: Share
               variant="outline"
               size="icon"
               className="h-7 w-7"
-              onClick={() => {
-                navigator.clipboard.writeText(publicShareLink);
+              onClick={async () => {
+                await navigator.clipboard.writeText(publicShareLink);
+                // Membagikan tautan berarti dokumen terkirim: tombol bayar klien baru aktif.
+                await fetch(`/api/invoices/${docId}/send`, { method: "POST" });
                 toast({ variant: "success", title: "Link copied successfully!" });
               }}
             >

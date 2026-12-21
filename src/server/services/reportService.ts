@@ -1,4 +1,8 @@
 import { prisma } from "@/lib/prisma";
+import { csvCell as esc } from "@/lib/csv";
+import { effectiveTier } from "@/lib/subscription";
+import { startOfMonthJakarta } from "@/lib/dates";
+import { checkInvoiceLimit, updateOverdueInvoices } from "@/server/services/invoiceService";
 
 // Pola acuan A2: route hanya gate + delegasi, seluruh logika bisnis di service.
 
@@ -35,9 +39,55 @@ function monthLabel(key: string): string {
   );
 }
 
+// Draf dan dokumen batal/kedaluwarsa bukan tagihan.
+const BILLED = ["SENT", "OVERDUE", "PAID"] as const;
+
+export async function getDashboardStats(tenantId: string) {
+  await updateOverdueInvoices(tenantId);
+  const invoices = { tenantId, type: "INVOICE" as const, isDeleted: false };
+  const [unpaid, paid, quotationCount, recent, quota, subscription] = await Promise.all([
+    prisma.invoice.aggregate({ where: { ...invoices, status: { in: ["SENT", "OVERDUE"] } }, _sum: { total: true } }),
+    prisma.invoice.aggregate({
+      where: { ...invoices, status: "PAID", paidAt: { gte: startOfMonthJakarta() } },
+      _sum: { total: true },
+    }),
+    prisma.invoice.count({
+      where: { tenantId, type: "QUOTATION", isDeleted: false, status: { in: ["DRAFT", "SENT"] } },
+    }),
+    prisma.invoice.findMany({
+      where: { tenantId, isDeleted: false },
+      orderBy: { createdAt: "desc" },
+      take: 5,
+      include: { customer: { select: { name: true } } },
+    }),
+    checkInvoiceLimit(tenantId),
+    prisma.subscription.findUnique({ where: { tenantId } }),
+  ]);
+  const tier = effectiveTier(subscription);
+
+  return {
+    unpaidTotal: Number(unpaid._sum.total ?? 0),
+    paidTotal: Number(paid._sum.total ?? 0),
+    quotationCount,
+    invoiceCountThisMonth: quota.count,
+    invoiceLimit: tier === "FREE" ? quota.limit : null,
+    tier,
+    recentInvoices: recent.map((i) => ({
+      id: i.id,
+      number: i.number,
+      type: i.type,
+      status: i.status,
+      total: Number(i.total),
+      customer: i.customer,
+      issueDate: i.issueDate,
+    })),
+  };
+}
+
 export async function getReportSummary(tenantId: string): Promise<ReportSummary> {
+  await updateOverdueInvoices(tenantId);
   const invoices = await prisma.invoice.findMany({
-    where: { tenantId, type: "INVOICE", isDeleted: false },
+    where: { tenantId, type: "INVOICE", isDeleted: false, status: { in: [...BILLED] } },
     select: {
       id: true,
       number: true,
@@ -146,10 +196,6 @@ export async function getReportSummary(tenantId: string): Promise<ReportSummary>
     aging,
     topOutstanding: topOutstanding.slice(0, 10),
   };
-}
-
-function esc(value: unknown): string {
-  return `"${String(value ?? "").replace(/"/g, '""')}"`;
 }
 
 function day(d: Date | string | null): string {

@@ -1,52 +1,55 @@
 import { randomBytes } from "crypto";
-import { writeFile, mkdir } from "fs/promises";
+import { writeFile, mkdir, readFile } from "fs/promises";
 import { join } from "path";
+import { AppError } from "@/lib/errors";
 
 const DEFAULT_MAX_SIZE = 2 * 1024 * 1024; // 2MB
 
-// SVG ditolak (risiko XSS bila diakses langsung); ekstensi diambil dari MIME tervalidasi.
-const ALLOWED_TYPES: Record<string, string> = {
-  "image/jpeg": "jpg",
-  "image/png": "png",
-  "image/webp": "webp",
-};
+// SVG ditolak (risiko XSS); tipe ditentukan dari isi file, bukan klaim browser.
+const TYPES = [
+  { mime: "image/jpeg", ext: "jpg", match: (b: Buffer) => b.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff])) },
+  { mime: "image/png", ext: "png", match: (b: Buffer) => b.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex")) },
+  { mime: "image/webp", ext: "webp", match: (b: Buffer) => b.toString("ascii", 0, 4) === "RIFF" && b.toString("ascii", 8, 12) === "WEBP" },
+];
 
-export interface SavedUpload {
-  url: string;
+const uploadDir = () => join(process.cwd(), "public", "uploads");
+
+export function detectImage(buffer: Buffer) {
+  return TYPES.find((t) => t.match(buffer)) ?? null;
 }
 
-// Validasi ukuran + tipe, simpan ke public/uploads dengan nama acak.
-// Melempar Error dengan pesan English bila tidak valid (route menerjemahkan ke status).
 export async function saveUploadedImage(
   file: File | null,
   prefix: "logo" | "qris"
-): Promise<SavedUpload> {
-  if (!file) {
-    throw new Error("File not found");
+): Promise<{ url: string }> {
+  if (!file) throw new AppError("File not found");
+
+  const maxSize = parseInt(process.env.MAX_UPLOAD_SIZE ?? "", 10) || DEFAULT_MAX_SIZE;
+  if (file.size > maxSize) {
+    throw new AppError(`File is too large. Maximum ${maxSize / (1024 * 1024)}MB`);
   }
 
-  const maxUploadSize = process.env.MAX_UPLOAD_SIZE
-    ? parseInt(process.env.MAX_UPLOAD_SIZE, 10)
-    : DEFAULT_MAX_SIZE;
-
-  if (file.size > maxUploadSize) {
-    throw new Error(`File is too large. Maximum ${maxUploadSize / (1024 * 1024)}MB`);
+  const buffer = Buffer.from(await file.arrayBuffer());
+  const type = detectImage(buffer);
+  // Logo dicetak ke PDF, yang hanya mendukung PNG dan JPG.
+  if (!type || (prefix === "logo" && type.ext === "webp")) {
+    throw new AppError(`Unsupported file format. Use ${prefix === "logo" ? "JPG or PNG" : "JPG, PNG, or WEBP"}`);
   }
 
-  const allowedExt = ALLOWED_TYPES[file.type];
-  if (!allowedExt) {
-    throw new Error("Unsupported file format. Use JPG, PNG, or WEBP");
-  }
-
-  const bytes = await file.arrayBuffer();
-  const buffer = Buffer.from(bytes);
-
-  const uploadDir = join(process.cwd(), "public", "uploads");
-  await mkdir(uploadDir, { recursive: true });
-
-  // Nama file acak — ekstensi dari MIME tervalidasi, bukan nama asli (cegah double-extension)
-  const fileName = `${prefix}-${randomBytes(16).toString("hex")}.${allowedExt}`;
-  await writeFile(join(uploadDir, fileName), buffer);
-
+  await mkdir(uploadDir(), { recursive: true });
+  const fileName = `${prefix}-${randomBytes(16).toString("hex")}.${type.ext}`;
+  await writeFile(join(uploadDir(), fileName), buffer);
   return { url: `/uploads/${fileName}` };
+}
+
+export async function readUpload(url: string): Promise<{ data: Buffer; mime: string } | null> {
+  const match = /^\/uploads\/((?:logo|qris)-[a-f0-9]+\.(?:jpg|png|webp))$/.exec(url);
+  if (!match) return null;
+  try {
+    const data = await readFile(join(uploadDir(), match[1]));
+    const type = detectImage(data);
+    return type ? { data, mime: type.mime } : null;
+  } catch {
+    return null;
+  }
 }

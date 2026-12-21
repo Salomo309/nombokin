@@ -13,6 +13,8 @@ interface PDFPreviewProps {
   number?: string;
   tenantName: string;
   letterheadSignature?: string;
+  logoUrl?: string | null;
+  watermarkText?: string;
   customerName?: string;
   customerCompany?: string;
   customerEmail?: string;
@@ -33,6 +35,8 @@ export function PDFPreview({
   number = "INV-2026-XXXX",
   tenantName,
   letterheadSignature,
+  logoUrl,
+  watermarkText,
   customerName,
   customerCompany,
   customerEmail,
@@ -54,14 +58,22 @@ export function PDFPreview({
   const taxAmount = afterDiscount * (taxPercent / 100);
   const total = afterDiscount + taxAmount;
 
+  // Sama dengan PDF: FREE memakai watermark platform; berbayar hanya pada draf.
+  const custom = watermarkText?.trim();
+  const watermark = isWatermarked
+    ? "Dibuat dengan Nombokin"
+    : status === "DRAFT" && custom && custom !== "Dibuat dengan Nombokin"
+      ? custom
+      : null;
+
   return (
     <div className="relative w-full max-w-[800px] overflow-hidden rounded-xl border border-border bg-[#FAF7F2] p-8 shadow-sm text-[#1C1917] font-sans paper-sheet">
       
       {/* FREE Tier watermark background */}
-      {isWatermarked && (
+      {watermark && (
         <div className="absolute inset-0 flex items-center justify-center pointer-events-none select-none opacity-[0.03] rotate-[-45deg] z-0">
           <p className="text-6xl font-black uppercase tracking-widest">
-            Dibuat dengan Nombokin
+            {watermark}
           </p>
         </div>
       )}
@@ -70,6 +82,9 @@ export function PDFPreview({
         {/* Header Block */}
         <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
           <div className="space-y-1">
+            {logoUrl && !isWatermarked && (
+              <img src={logoUrl} alt="Logo" className="mb-2 max-h-16 max-w-[160px] object-contain" />
+            )}
             <h2 className="font-serif text-2xl font-bold tracking-tight text-[#1C1917] uppercase">
               {tenantName || "Bisnis Saya"}
             </h2>
@@ -243,7 +258,7 @@ export function PDFPreview({
           <p className="text-[10px] text-[#A8A29E]">
             {isWatermarked
               ? "Dibuat dengan Nombokin · nombokin.com"
-              : `${tenantName || "Bisnis Saya"} · Dibuat dengan Nombokin`}
+              : tenantName || "Bisnis Saya"}
           </p>
         </div>
       </div>

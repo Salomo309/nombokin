@@ -1,5 +1,10 @@
 import { type NextRequest, NextResponse } from "next/server";
-import { getAuthFromRequest } from "@/lib/auth";
+import { ACCESS_COOKIE, verifyAccessToken } from "@/lib/auth";
+
+async function readUser(request: NextRequest) {
+  const token = request.cookies.get(ACCESS_COOKIE)?.value;
+  return token ? verifyAccessToken(token) : null;
+}
 
 const PROTECTED_PATHS = [
   "/dashboard",
@@ -22,11 +27,12 @@ export async function proxy(request: NextRequest) {
   const isAuthPage = AUTH_PATHS.some((p) => pathname.startsWith(p));
 
   if (isProtected) {
-    const user = await getAuthFromRequest(request);
+    const user = await readUser(request);
     if (!user) {
-      const loginUrl = new URL("/login", request.url);
-      loginUrl.searchParams.set("redirect", pathname);
-      return NextResponse.redirect(loginUrl);
+      // Access token habis: coba perbarui dengan refresh token sebelum minta login.
+      const sessionUrl = new URL("/api/auth/session", request.url);
+      sessionUrl.searchParams.set("redirect", pathname + request.nextUrl.search);
+      return NextResponse.redirect(sessionUrl);
     }
 
     // Anggota (MEMBER) tidak boleh membuka tab langganan:
@@ -42,8 +48,9 @@ export async function proxy(request: NextRequest) {
     }
   }
 
-  if (isAuthPage) {
-    const user = await getAuthFromRequest(request);
+  // Sesi yang dicabut masih punya JWT sah: jangan dipantulkan ke dashboard.
+  if (isAuthPage && !request.nextUrl.searchParams.has("redirect") && !request.nextUrl.searchParams.has("suspended")) {
+    const user = await readUser(request);
     if (user) {
       return NextResponse.redirect(new URL("/dashboard", request.url));
     }

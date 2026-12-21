@@ -7,6 +7,9 @@ import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Pagination } from "@/components/ui/pagination";
 import { formatRupiah } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
+import { useConfirm } from "@/components/ui/confirm-dialog";
+import { toast } from "@/components/ui/toast";
 
 interface PaymentRecord {
   id: string;
@@ -19,6 +22,7 @@ interface PaymentRecord {
   description?: string | null;
   transactionId?: string | null;
   createdAt: string;
+  paymentMethod?: string | null;
   user?: { name: string; email: string } | null;
   invoice?: { number: string } | null;
 }
@@ -63,6 +67,41 @@ export default function PaymentsPage() {
     });
   };
 
+  const [reviewing, setReviewing] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
+  const confirm = useConfirm();
+
+  const review = async (p: PaymentRecord, action: "approve" | "reject") => {
+    const ok = await confirm({
+      title: action === "approve" ? "Terima pembayaran?" : "Tolak konfirmasi?",
+      description:
+        action === "approve"
+          ? `Pastikan dana ${formatRupiah(p.amount)} sudah masuk di mutasi rekening. Invoice akan ditandai lunas dan tidak bisa diubah lagi.`
+          : "Klien bisa mengirim konfirmasi ulang.",
+      confirmLabel: action === "approve" ? "Ya, sudah masuk" : "Tolak",
+      destructive: action === "reject",
+    });
+    if (!ok) return;
+    setReviewing(p.id);
+    try {
+      const res = await fetch(`/api/payments/${p.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action }),
+      });
+      if (res.ok) {
+        toast({ variant: "success", title: action === "approve" ? "Payment approved" : "Payment rejected" });
+      } else {
+        toast({ variant: "destructive", title: (await res.json()).error || "Failed to review payment" });
+      }
+      setReloadKey((k) => k + 1);
+    } catch {
+      toast({ variant: "destructive", title: "Server connection error" });
+    } finally {
+      setReviewing(null);
+    }
+  };
+
   useEffect(() => {
     async function load() {
       try {
@@ -79,7 +118,7 @@ export default function PaymentsPage() {
       }
     }
     load();
-  }, []);
+  }, [reloadKey]);
 
   const summaryCards = [
     {
@@ -218,6 +257,16 @@ export default function PaymentsPage() {
                               >
                                 {meta.label}
                               </Badge>
+                              {p.paymentMethod === "MANUAL" && p.status === "PENDING" && (
+                                <div className="mt-2 flex gap-1.5">
+                                  <Button size="sm" className="h-7 text-[11px]" disabled={reviewing === p.id} onClick={() => review(p, "approve")}>
+                                    Terima
+                                  </Button>
+                                  <Button size="sm" variant="outline" className="h-7 text-[11px]" disabled={reviewing === p.id} onClick={() => review(p, "reject")}>
+                                    Tolak
+                                  </Button>
+                                </div>
+                              )}
                             </td>
                             <td className="py-3 px-6 text-muted-foreground tabular-nums">
                               {new Date(p.createdAt).toLocaleDateString("id-ID", {

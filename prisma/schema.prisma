@@ -84,6 +84,10 @@ model Tenant {
   logoUrl              String?
   letterheadSignature  String?
   watermarkText        String   @default("Dibuat dengan Nombokin")
+  // Akun Midtrans milik tenant: pembayaran klien masuk langsung ke tenant.
+  midtransServerKeyEnc String?
+  midtransClientKey    String?
+  midtransIsProduction Boolean  @default(false)
   createdAt            DateTime @default(now())
   updatedAt            DateTime @updatedAt
 
@@ -109,6 +113,9 @@ model User {
   status                    UserStatus @default(ACTIVE)
   googleId                  String?   @unique
   refreshToken              String?
+  sessionVersion            Int       @default(0)
+  resetTokenHash            String?   @unique
+  resetTokenExpiresAt       DateTime?
   emailVerifiedAt           DateTime?
   verificationToken         String?   @unique
   verificationTokenExpiresAt DateTime?
@@ -247,6 +254,7 @@ model Payment {
   transactionId String?
   paymentMethod String?
   description   String?
+  gateway       String?
   createdAt     DateTime          @default(now())
   updatedAt     DateTime          @updatedAt
 

@@ -1,6 +1,8 @@
 import { SignJWT, jwtVerify } from "jose";
 import { cookies } from "next/headers";
 import { NextRequest, NextResponse } from "next/server";
+import { prisma } from "@/lib/prisma";
+import { isExpired } from "@/lib/subscription";
 
 function requiredEnv(name: string): string {
   const value = process.env[name];
@@ -14,9 +16,7 @@ function requiredEnv(name: string): string {
 }
 
 const JWT_SECRET = new TextEncoder().encode(requiredEnv("JWT_SECRET"));
-const JWT_REFRESH_SECRET = new TextEncoder().encode(
-  requiredEnv("JWT_REFRESH_SECRET")
-);
+const JWT_REFRESH_SECRET = new TextEncoder().encode(requiredEnv("JWT_REFRESH_SECRET"));
 
 const ACCESS_TOKEN_EXPIRY = "60m";
 const REFRESH_TOKEN_EXPIRY = "7d";
@@ -29,9 +29,8 @@ export interface JWTPayload {
   tenantId: string;
   email: string;
   role: string;
+  sv?: number; // versi sesi: naik saat password diganti/di-reset
 }
-
-// ---- Token generation ----
 
 export async function signAccessToken(payload: JWTPayload): Promise<string> {
   return new SignJWT({ ...payload })
@@ -45,15 +44,13 @@ export async function signRefreshToken(userId: string): Promise<string> {
   return new SignJWT({ userId })
     .setProtectedHeader({ alg: "HS256" })
     .setIssuedAt()
+    .setJti(crypto.randomUUID())
     .setExpirationTime(REFRESH_TOKEN_EXPIRY)
     .sign(JWT_REFRESH_SECRET);
 }
 
-// ---- Token verification ----
-
-export async function verifyAccessToken(
-  token: string
-): Promise<JWTPayload | null> {
+// Hanya cek tanda tangan (dipakai proxy). API wajib memakai getAuthFromRequest.
+export async function verifyAccessToken(token: string): Promise<JWTPayload | null> {
   try {
     const { payload } = await jwtVerify(token, JWT_SECRET);
     return payload as unknown as JWTPayload;
@@ -62,9 +59,7 @@ export async function verifyAccessToken(
   }
 }
 
-export async function verifyRefreshToken(
-  token: string
-): Promise<{ userId: string } | null> {
+export async function verifyRefreshToken(token: string): Promise<{ userId: string } | null> {
   try {
     const { payload } = await jwtVerify(token, JWT_REFRESH_SECRET);
     return payload as unknown as { userId: string };
@@ -73,7 +68,15 @@ export async function verifyRefreshToken(
   }
 }
 
-// ---- Cookie helpers ----
+// Anggota dibekukan, atau paket BISNIS tim sudah kedaluwarsa (tanpa menunggu cron).
+export function isAccountBlocked(user: {
+  status: string;
+  role: string;
+  tenant: { subscription: { tier: string; currentPeriodEnd: Date | null } | null };
+}): boolean {
+  if (user.status === "SUSPENDED") return true;
+  return user.role === "MEMBER" && isExpired(user.tenant.subscription);
+}
 
 export async function setAuthCookies(
   response: NextResponse,
@@ -99,26 +102,55 @@ export async function setAuthCookies(
 
 export async function clearAuthCookies(response: NextResponse): Promise<void> {
   response.cookies.delete(ACCESS_COOKIE);
-  response.cookies.delete(REFRESH_COOKIE);
+  response.cookies.set(REFRESH_COOKIE, "", { maxAge: 0, path: "/api/auth" });
 }
 
-// ---- Get current user from request ----
+// Terbitkan sesi baru (login lama di perangkat lain tidak bisa refresh lagi).
+export async function startSession(
+  response: NextResponse,
+  user: { id: string; tenantId: string; email: string; role: string; sessionVersion: number }
+): Promise<void> {
+  const accessToken = await signAccessToken({
+    userId: user.id,
+    tenantId: user.tenantId,
+    email: user.email,
+    role: user.role,
+    sv: user.sessionVersion,
+  });
+  const refreshToken = await signRefreshToken(user.id);
+  await prisma.user.update({ where: { id: user.id }, data: { refreshToken } });
+  await setAuthCookies(response, accessToken, refreshToken);
+}
 
-export async function getAuthFromRequest(
-  request: NextRequest
-): Promise<JWTPayload | null> {
-  const token = request.cookies.get(ACCESS_COOKIE)?.value;
+// Token sah saja tidak cukup: cek pengguna masih ada, aktif, dan versi sesinya sama.
+async function resolveSession(token: string | undefined): Promise<JWTPayload | null> {
   if (!token) return null;
-  return verifyAccessToken(token);
+  const payload = await verifyAccessToken(token);
+  if (!payload) return null;
+
+  const user = await prisma.user.findUnique({
+    where: { id: payload.userId },
+    select: {
+      tenantId: true,
+      email: true,
+      role: true,
+      status: true,
+      sessionVersion: true,
+      tenant: { select: { subscription: { select: { tier: true, currentPeriodEnd: true } } } },
+    },
+  });
+  if (!user || isAccountBlocked(user) || user.sessionVersion !== (payload.sv ?? 0)) return null;
+
+  return { ...payload, tenantId: user.tenantId, email: user.email, role: user.role };
 }
 
-// ---- Get current user from server component ----
+export async function getAuthFromRequest(request: NextRequest): Promise<JWTPayload | null> {
+  return resolveSession(request.cookies.get(ACCESS_COOKIE)?.value);
+}
 
 export async function getAuthFromCookies(): Promise<JWTPayload | null> {
   const cookieStore = await cookies();
-  const token = cookieStore.get(ACCESS_COOKIE)?.value;
-  if (!token) return null;
-  return verifyAccessToken(token);
+  return resolveSession(cookieStore.get(ACCESS_COOKIE)?.value);
 }
 
 export { ACCESS_COOKIE, REFRESH_COOKIE };

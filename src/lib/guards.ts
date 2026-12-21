@@ -5,10 +5,9 @@ import {
   type JWTPayload,
 } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { effectiveTier, TIER_RANK, type Tier } from "@/lib/subscription";
 
-export type Tier = "FREE" | "PRO" | "BUSINESS";
-
-const TIER_RANK: Record<Tier, number> = { FREE: 0, PRO: 1, BUSINESS: 2 };
+export type { Tier };
 
 // Bandingkan tier tenant dengan minimum. 0 = sama, >0 = di atas, <0 = di bawah.
 export function compareTier(tier: Tier, minTier: Tier): number {
@@ -43,11 +42,7 @@ export async function requireTier(
     return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
   }
 
-  const subscription = await prisma.subscription.findUnique({
-    where: { tenantId: auth.tenantId },
-    select: { tier: true },
-  });
-  const tier = (subscription?.tier ?? "FREE") as Tier;
+  const tier = await getTenantTier(auth.tenantId);
 
   if (TIER_RANK[tier] < TIER_RANK[minTier]) {
     const need = minTier === "BUSINESS" ? "BUSINESS" : "PRO";
@@ -79,9 +74,9 @@ export async function requireRole(
 export async function getTenantTier(tenantId: string): Promise<Tier> {
   const subscription = await prisma.subscription.findUnique({
     where: { tenantId },
-    select: { tier: true },
+    select: { tier: true, currentPeriodEnd: true },
   });
-  return (subscription?.tier ?? "FREE") as Tier;
+  return effectiveTier(subscription);
 }
 
 // ---- Server action guards (lempar Error bila gagal) ----
@@ -92,11 +87,7 @@ export async function assertTierAction(
   const auth = await getAuthFromCookies();
   if (!auth) throw new Error("Not authenticated");
 
-  const subscription = await prisma.subscription.findUnique({
-    where: { tenantId: auth.tenantId },
-    select: { tier: true },
-  });
-  const tier = (subscription?.tier ?? "FREE") as Tier;
+  const tier = await getTenantTier(auth.tenantId);
 
   if (TIER_RANK[tier] < TIER_RANK[minTier]) {
     const need = minTier === "BUSINESS" ? "BUSINESS" : "PRO";

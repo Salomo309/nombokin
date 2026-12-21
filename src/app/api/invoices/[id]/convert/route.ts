@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthFromRequest } from "@/lib/auth";
+import { errorResponse } from "@/lib/errors";
 import { convertQuotationToInvoice } from "@/server/services/invoiceService";
 
 export async function POST(
@@ -14,7 +15,6 @@ export async function POST(
     const invoice = await convertQuotationToInvoice(id, auth.tenantId);
     return NextResponse.json(invoice, { status: 201 });
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Failed to convert quotation";
-    return NextResponse.json({ error: message }, { status: 400 });
+    return errorResponse(err, "[Convert/POST]", "Failed to convert quotation");
   }
 }

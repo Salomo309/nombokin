@@ -44,58 +44,8 @@ export default function DashboardPage() {
   useEffect(() => {
     async function loadDashboardData() {
       try {
-        // Fetch invoices list + current plan/quota info
-        const [res, planRes] = await Promise.all([
-          fetch("/api/invoices?limit=100"),
-          fetch("/api/billing/plan"),
-        ]);
-
-        let quotaOverride: { used: number; limit: number } | null = null;
-        let planTier = "FREE";
-        if (planRes.ok) {
-          const plan = await planRes.json();
-          planTier = plan.tier ?? "FREE";
-          if (plan.quota) {
-            quotaOverride = plan.quota;
-          }
-        }
-
-        if (res.ok) {
-          const data = await res.json();
-          const list = data.invoices as Array<any>;
-          
-          // Filter & Aggregate
-          const unpaid = list
-            .filter((i) => i.type === "INVOICE" && i.status !== "PAID")
-            .reduce((sum, i) => sum + parseFloat(i.total.toString()), 0);
-
-          const paid = list
-            .filter((i) => i.type === "INVOICE" && i.status === "PAID")
-            .reduce((sum, i) => sum + parseFloat(i.total.toString()), 0);
-
-          const quotations = list.filter((i) => i.type === "QUOTATION" && i.status !== "CANCELLED").length;
-
-          const limit = 5;
-          const countThisMonth = list.filter((i) => {
-            const date = new Date(i.createdAt);
-            const now = new Date();
-            return (
-              i.type === "INVOICE" &&
-              date.getMonth() === now.getMonth() &&
-              date.getFullYear() === now.getFullYear()
-            );
-          }).length;
-
-          setStats({
-            unpaidTotal: unpaid,
-            paidTotal: paid,
-            quotationCount: quotations,
-            invoiceCountThisMonth: quotaOverride?.used ?? countThisMonth,
-            invoiceLimit: quotaOverride?.limit ?? (planTier === "FREE" ? limit : null),
-            tier: planTier,
-            recentInvoices: list.slice(0, 5),
-          });
-        }
+        const res = await fetch("/api/dashboard");
+        if (res.ok) setStats(await res.json());
       } catch (err) {
         console.error("Gagal memuat statistik dashboard:", err);
       } finally {
@@ -166,7 +116,7 @@ export default function DashboardPage() {
                 {formatRupiah(stats?.unpaidTotal || 0)}
               </div>
               <p className="text-[10px] text-muted-foreground mt-1">
-                Outstanding invoice aktif
+                Terkirim & jatuh tempo
               </p>
             </CardContent>
           </Card>

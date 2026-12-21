@@ -13,6 +13,7 @@ import { PDFPreview } from "@/components/invoices/PDFPreview";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { formatRupiah } from "@/lib/utils";
 import { getPrice, formatPrice } from "@/lib/pricing";
+import { addDays, dateInJakarta } from "@/lib/dates";
 
 interface Customer {
   id: string;
@@ -68,6 +69,8 @@ export function InvoiceForm({ type, initialData }: InvoiceFormProps) {
   const [tenantName, setTenantName] = useState("");
   const [letterheadSignature, setLetterheadSignature] = useState("");
   const [isWatermarked, setIsWatermarked] = useState(true);
+  const [logoUrl, setLogoUrl] = useState<string | null>(null);
+  const [watermarkText, setWatermarkText] = useState("");
 
   // Inline customer fields (when ID is "NEW")
   const [customerName, setCustomerName] = useState("");
@@ -79,12 +82,12 @@ export function InvoiceForm({ type, initialData }: InvoiceFormProps) {
   const [issueDate, setIssueDate] = useState(
     initialData
       ? new Date(initialData.issueDate).toISOString().split("T")[0]
-      : new Date().toISOString().split("T")[0]
+      : dateInJakarta()
   );
   const [dueDate, setDueDate] = useState(
     initialData
       ? new Date(initialData.dueDate).toISOString().split("T")[0]
-      : new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString().split("T")[0]
+      : addDays(dateInJakarta(), 14)
   );
 
   // Line items
@@ -129,6 +132,8 @@ export function InvoiceForm({ type, initialData }: InvoiceFormProps) {
           const meData = await meRes.json();
           setTenantName(meData.tenant.name);
           setLetterheadSignature(meData.tenant.letterheadSignature || "");
+          setLogoUrl(meData.tenant.logoUrl);
+          setWatermarkText(meData.tenant.watermarkText || "");
           setIsWatermarked(meData.tenant.subscription.tier === "FREE");
         }
       } catch (err) {
@@ -453,10 +458,11 @@ export function InvoiceForm({ type, initialData }: InvoiceFormProps) {
                         <Input
                           type="number"
                           placeholder="Qty"
-                          min="1"
+                          min="0.01"
+                          step="any"
                           value={item.qty || ""}
                           onChange={(e) =>
-                            handleItemChange(index, "qty", parseInt(e.target.value) || 0)
+                            handleItemChange(index, "qty", parseFloat(e.target.value) || 0)
                           }
                           className="text-center"
                         />
@@ -568,6 +574,8 @@ export function InvoiceForm({ type, initialData }: InvoiceFormProps) {
           number={initialData?.number}
           tenantName={tenantName}
           letterheadSignature={letterheadSignature}
+          logoUrl={logoUrl}
+          watermarkText={watermarkText}
           customerName={previewCustomerName}
           customerCompany={previewCustomerCompany}
           customerEmail={previewCustomerEmail}

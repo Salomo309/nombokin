@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthFromRequest } from "@/lib/auth";
 import { InvoiceStatus } from "@prisma/client";
+import { errorResponse } from "@/lib/errors";
 import { updateInvoiceStatus } from "@/server/services/invoiceService";
 
 // PATCH /api/invoices/[id]/status — update invoice status manually
@@ -23,7 +24,6 @@ export async function PATCH(
     await updateInvoiceStatus(id, auth.tenantId, status);
     return NextResponse.json({ success: true, message: "Status updated" });
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Failed to update status";
-    return NextResponse.json({ error: message }, { status: 400 });
+    return errorResponse(err, "[InvoiceStatus/PATCH]", "Failed to update status");
   }
 }

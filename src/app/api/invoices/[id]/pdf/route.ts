@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getAuthFromRequest } from "@/lib/auth";
 import { generateInvoicePDFBuffer } from "@/lib/pdf/template";
 import { prisma } from "@/lib/prisma";
+import { effectiveTier } from "@/lib/subscription";
 
 export async function GET(
   request: NextRequest,
@@ -22,7 +23,7 @@ export async function GET(
 
   if (!invoice) return NextResponse.json({ error: "Invoice not found" }, { status: 404 });
 
-  const isWatermarked = invoice.tenant.subscription?.tier === "FREE";
+  const isWatermarked = effectiveTier(invoice.tenant.subscription) === "FREE";
 
   const buffer = await generateInvoicePDFBuffer(
     {
@@ -56,6 +57,7 @@ export async function GET(
       name: invoice.tenant.name,
       logoUrl: invoice.tenant.logoUrl,
       letterheadSignature: invoice.tenant.letterheadSignature,
+      watermarkText: invoice.tenant.watermarkText,
     },
     { isWatermarked }
   );

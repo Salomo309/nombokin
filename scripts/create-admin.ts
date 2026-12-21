@@ -15,6 +15,8 @@ async function main() {
     })();
   const tenantSlug = process.env.ADMIN_TENANT_SLUG ?? "nombokin-admin";
 
+  if (password.length < 8) throw new Error("ADMIN_PASSWORD minimal 8 karakter");
+
   const existingUser = await prisma.user.findUnique({ where: { email } });
 
   if (existingUser) {

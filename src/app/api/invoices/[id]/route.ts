@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthFromRequest } from "@/lib/auth";
 import { invoiceSchema } from "@/lib/validators";
+import { errorResponse } from "@/lib/errors";
 import { getInvoiceDetail, updateInvoice, softDeleteInvoice } from "@/server/services/invoiceService";
 
 // GET /api/invoices/[id]
@@ -42,8 +43,7 @@ export async function PATCH(
     const invoice = await updateInvoice(id, auth.tenantId, parsed.data);
     return NextResponse.json(invoice);
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Failed to update invoice";
-    return NextResponse.json({ error: message }, { status: 400 });
+    return errorResponse(err, "[Invoice/PATCH]", "Failed to update invoice");
   }
 }
 
@@ -60,7 +60,6 @@ export async function DELETE(
     await softDeleteInvoice(id, auth.tenantId);
     return NextResponse.json({ message: "Invoice deleted" });
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Failed to delete invoice";
-    return NextResponse.json({ error: message }, { status: 400 });
+    return errorResponse(err, "[Invoice/DELETE]", "Failed to delete invoice");
   }
 }

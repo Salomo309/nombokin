@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { randomBytes } from "crypto";
+import { appUrl } from "@/lib/appUrl";
 
 const OAUTH_STATE_COOKIE = "nombokin_oauth_state";
 
@@ -13,7 +14,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.redirect(loginUrl);
   }
 
-  const redirectUri = `${new URL(request.url).origin}/api/auth/google/callback`;
+  const redirectUri = `${appUrl(request.nextUrl.origin)}/api/auth/google/callback`;
   const state = randomBytes(24).toString("hex");
 
   const authorizeUrl = new URL("https://accounts.google.com/o/oauth2/v2/auth");

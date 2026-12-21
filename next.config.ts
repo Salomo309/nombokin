@@ -56,6 +56,10 @@ const nextConfig: NextConfig = {
     root: process.cwd(),
   },
   serverExternalPackages: ["pdfmake"],
+  // Unggahan setelah build tidak disajikan dari public/, jadi diteruskan ke route.
+  async rewrites() {
+    return [{ source: "/uploads/:file", destination: "/api/files/:file" }];
+  },
   experimental: {
     serverActions: {
       allowedOrigins: ["localhost:3000"],

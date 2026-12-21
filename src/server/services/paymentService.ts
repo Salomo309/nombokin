@@ -1,276 +1,291 @@
 import { prisma } from "@/lib/prisma";
-import { createSnapTransaction, getTransactionStatus, isPaymentSuccessful } from "@/lib/midtrans";
-import { generateShareToken } from "@/lib/utils";
+import {
+  createSnapTransaction,
+  getTransactionStatus,
+  isPaymentFailed,
+  isPaymentSuccessful,
+  platformCredentials,
+  tenantCredentials,
+  type MidtransCredentials,
+} from "@/lib/midtrans";
+import { AppError } from "@/lib/errors";
+import { buildSnapItems } from "@/lib/snapItems";
+import { generateShareToken, formatRupiah } from "@/lib/utils";
 import { sendPaymentConfirmationEmail } from "@/lib/resend";
 import { redisDel } from "@/server/redis";
-import { handleTenantRestore } from "@/server/services/subscriptionService";
+import { withTenantLock } from "@/server/services/locks";
+import { activateSubscription } from "@/server/services/subscriptionService";
 
-async function invalidatePaymentCaches(tenantId: string): Promise<void> {
+// Snap token berlaku 24 jam; link yang lebih muda dari ini dipakai ulang.
+const LINK_REUSE_MS = 20 * 60 * 60 * 1000;
+
+export async function invalidatePaymentCaches(tenantId: string): Promise<void> {
   await Promise.all([
     redisDel(`nombokin:payments:${tenantId}`),
     redisDel("nombokin:admin:dashboard"),
   ]);
 }
 
-export async function createPaymentLink(
-  invoiceId: string,
-  tenantId: string,
-  appUrl: string
-): Promise<string> {
+export async function createPaymentLink(invoiceId: string, tenantId: string): Promise<string> {
   const invoice = await prisma.invoice.findFirst({
     where: { id: invoiceId, tenantId, isDeleted: false },
-    include: { customer: true, items: true, tenant: true },
+    include: { customer: true, items: { orderBy: { sortOrder: "asc" } }, tenant: true },
   });
 
-  if (!invoice) throw new Error("Invoice not found");
-  if (invoice.type !== "INVOICE") throw new Error("Only invoices can be paid online");
-  if (invoice.status === "PAID") throw new Error("Invoice is already paid");
-  if (invoice.status === "CANCELLED") throw new Error("Invoice is cancelled");
+  if (!invoice) throw new AppError("Invoice not found", 404);
+  if (invoice.type !== "INVOICE") throw new AppError("Only invoices can be paid online");
+  if (invoice.status === "PAID") throw new AppError("Invoice is already paid");
+  if (invoice.status === "CANCELLED" || invoice.status === "EXPIRED") {
+    throw new AppError("Invoice is no longer payable");
+  }
 
-  // Generate unique order ID if not set
-  const orderId =
-    invoice.midtransOrderId ?? `NMB-${invoice.number}-${generateShareToken().slice(0, 8)}`;
+  const credentials = tenantCredentials(invoice.tenant);
+  if (!credentials) {
+    throw new AppError("Online payment is not set up yet. Add your Midtrans keys in Settings, tab Pembayaran.");
+  }
 
-  const total = parseFloat(invoice.total.toString());
+  const total = Math.round(Number(invoice.total));
+  if (total <= 0) throw new AppError("Invoice total must be greater than zero");
 
-  const snapResponse = await createSnapTransaction({
-    orderId,
-    grossAmount: total,
-    customerName: invoice.customer?.name ?? "Customer",
-    customerEmail: invoice.customer?.email ?? undefined,
-    invoiceNumber: invoice.number,
-    items: invoice.items.map((item) => ({
-      id: item.id,
-      name: item.description.slice(0, 50),
-      price: Math.round(parseFloat(item.unitPrice.toString())),
-      quantity: Math.round(parseFloat(item.qty.toString())),
-    })),
-  });
+  if (invoice.midtransOrderId && invoice.midtransPaymentUrl) {
+    const current = await prisma.payment.findUnique({ where: { orderId: invoice.midtransOrderId } });
+    if (
+      current?.status === "PENDING" &&
+      current.gateway === "TENANT" &&
+      Number(current.amount) === total &&
+      Date.now() - current.createdAt.getTime() < LINK_REUSE_MS
+    ) {
+      return invoice.midtransPaymentUrl;
+    }
+  }
 
-  // Store order ID and payment URL
-  await prisma.invoice.update({
-    where: { id: invoiceId },
+  // Order ID baru tiap percobaan: Midtrans menolak ID yang sudah pernah dipakai.
+  const orderId = `NMB-${invoice.id}-${generateShareToken().replace(/[-_]/g, "").slice(0, 8)}`;
+
+  await prisma.payment.create({
     data: {
-      midtransOrderId: orderId,
-      midtransPaymentUrl: snapResponse.redirect_url,
-    },
-  });
-
-  // Record pending payment in history
-  await prisma.payment.upsert({
-    where: { orderId },
-    update: {
-      status: "PENDING",
-      amount: total,
-      invoiceId: invoice.id,
-      tenantId: invoice.tenantId,
-    },
-    create: {
       orderId,
       tenantId: invoice.tenantId,
       invoiceId: invoice.id,
       type: "INVOICE",
       status: "PENDING",
       amount: total,
+      gateway: "TENANT",
       description: `Pembayaran ${invoice.number}`,
     },
   });
 
-  return snapResponse.redirect_url;
-}
-
-export async function handlePaidSubscriptionOrder(data: {
-  orderId: string;
-  transactionId: string;
-  grossAmount?: string;
-}): Promise<void> {
-  const { orderId, transactionId } = data;
-
-  // Format: SUB-{tier}-{M|Y}-{tenantId}-{token}
-  const parts = orderId.split("-");
-  const tier = parts[1] as "PRO" | "BUSINESS";
-  const intervalRaw = parts[2];
-  const tenantId = parts[3];
-
-  if (!tenantId || !tier || !intervalRaw) {
-    console.warn(`[Payment] Invalid subscription order_id format: ${orderId}`);
-    return;
-  }
-
-  const interval = intervalRaw === "Y" ? "YEARLY" : "MONTHLY";
-  const durationDays = interval === "MONTHLY" ? 30 : 365;
-  const currentPeriodEnd = new Date();
-  currentPeriodEnd.setDate(currentPeriodEnd.getDate() + durationDays);
-
-  await prisma.subscription.upsert({
-    where: { tenantId },
-    update: {
-      tier,
-      status: "ACTIVE",
-      currentPeriodEnd,
-      midtransSubscriptionId: transactionId,
-    },
-    create: {
-      tenantId,
-      tier,
-      status: "ACTIVE",
-      currentPeriodEnd,
-      midtransSubscriptionId: transactionId,
-    },
-  });
-
-  await prisma.payment.upsert({
-    where: { orderId },
-    update: {
-      status: "SUCCESS",
-      transactionId,
-    },
-    create: {
+  let redirectUrl: string;
+  try {
+    const snap = await createSnapTransaction(credentials, {
       orderId,
-      tenantId,
-      type: "SUBSCRIPTION",
-      status: "SUCCESS",
-      amount: parseFloat(data.grossAmount ?? "0") || 0,
-      tier,
-      interval,
-      transactionId,
-      description: `Langganan ${tier} (${interval})`,
-    },
-  });
-
-  console.log(`[Payment] Tenant ${tenantId} upgraded to ${tier} (${interval}) until ${currentPeriodEnd.toISOString()}`);
-  await invalidatePaymentCaches(tenantId);
-
-  // Re-upgrade ke BISNIS memulihkan anggota yang dibekukan saat downgrade
-  if (tier === "BUSINESS") {
-    await handleTenantRestore(tenantId);
-  }
-}
-
-export async function handlePaidInvoiceOrder(data: {
-  orderId: string;
-  transactionId: string;
-}): Promise<{ updated: boolean }> {
-  const { orderId, transactionId } = data;
-
-  // Find invoice by midtrans order ID
-  const invoice = await prisma.invoice.findFirst({
-    where: { midtransOrderId: orderId, isDeleted: false },
-    include: { customer: true, tenant: true },
-  });
-
-  if (!invoice) {
-    console.warn(`[Payment] Invoice not found for order_id: ${orderId}`);
-    return { updated: false };
+      grossAmount: total,
+      customerName: invoice.customer?.name ?? "Customer",
+      customerEmail: invoice.customer?.email ?? undefined,
+      items: buildSnapItems(
+        invoice.items.map((i) => ({
+          id: i.id,
+          description: i.description,
+          qty: Number(i.qty),
+          total: Number(i.total),
+        })),
+        total
+      ),
+    });
+    redirectUrl = snap.redirect_url;
+  } catch (err) {
+    await prisma.payment.update({ where: { orderId }, data: { status: "FAILED" } });
+    console.error("[Payment] Gagal membuat transaksi Snap:", err);
+    throw new AppError("The payment gateway rejected the request. Please check the Midtrans keys.", 502);
   }
 
-  // Record successful invoice payment
-  await prisma.payment.upsert({
-    where: { orderId },
-    update: {
-      status: "SUCCESS",
-      transactionId,
-      amount: parseFloat(invoice.total.toString()),
-    },
-    create: {
-      orderId,
-      tenantId: invoice.tenantId,
-      invoiceId: invoice.id,
-      type: "INVOICE",
-      status: "SUCCESS",
-      amount: parseFloat(invoice.total.toString()),
-      transactionId,
-      description: `Pembayaran ${invoice.number}`,
-    },
-  });
-
-  if (invoice.status === "PAID") {
-    console.log(`[Payment] Invoice ${invoice.number} already paid — skipping`);
-    return { updated: false };
-  }
-
-  // Mark as paid
   await prisma.invoice.update({
     where: { id: invoice.id },
     data: {
-      status: "PAID",
-      paidAt: new Date(),
+      midtransOrderId: orderId,
+      midtransPaymentUrl: redirectUrl,
+      ...(invoice.status === "DRAFT" ? { status: "SENT" as const } : {}),
     },
   });
+  await invalidatePaymentCaches(tenantId);
+  return redirectUrl;
+}
 
-  console.log(`[Payment] Invoice ${invoice.number} marked as PAID`);
-  await invalidatePaymentCaches(invoice.tenantId);
+// Kredensial sebuah order (juga kunci verifikasi webhook).
+export async function credentialsForOrder(orderId: string): Promise<MidtransCredentials | null> {
+  if (orderId.startsWith("SUB-")) return platformCredentials();
+  const payment = await prisma.payment.findUnique({ where: { orderId }, include: { tenant: true } });
+  if (payment?.gateway === "TENANT") return tenantCredentials(payment.tenant);
+  // Link lama (sebelum akun per tenant) dibuat dengan akun platform.
+  return platformCredentials();
+}
 
-  // Send confirmation email
-  if (invoice.customer?.email) {
+export interface MidtransUpdate {
+  orderId: string;
+  transactionStatus: string;
+  fraudStatus?: string;
+  transactionId: string;
+  grossAmount?: string;
+}
+
+async function settleInvoice(update: MidtransUpdate): Promise<void> {
+  const { orderId, transactionId } = update;
+  const known = await prisma.payment.findUnique({ where: { orderId } });
+  const invoiceRef = known?.invoiceId
+    ? await prisma.invoice.findUnique({ where: { id: known.invoiceId } })
+    : await prisma.invoice.findFirst({ where: { midtransOrderId: orderId } });
+  const tenantId = known?.tenantId ?? invoiceRef?.tenantId;
+  if (!tenantId) {
+    console.warn(`[Payment] Invoice not found for order_id: ${orderId}`);
+    return;
+  }
+
+  const paidInvoiceId = await withTenantLock(tenantId, async (tx) => {
+    const payment = await tx.payment.findUnique({ where: { orderId } });
+    if (payment?.status === "SUCCESS") return null;
+
+    const invoice = invoiceRef ? await tx.invoice.findUnique({ where: { id: invoiceRef.id } }) : null;
+    const paidAmount = Number(update.grossAmount ?? payment?.amount ?? invoice?.total ?? 0);
+    const underpaid = !!invoice && paidAmount < Math.round(Number(invoice.total));
+    const label = invoice ? `Pembayaran ${invoice.number}` : orderId;
+
+    await tx.payment.upsert({
+      where: { orderId },
+      update: {
+        status: "SUCCESS",
+        transactionId,
+        amount: paidAmount,
+        ...(underpaid ? { description: `${label} — nominal kurang dari total tagihan` } : {}),
+      },
+      create: {
+        orderId,
+        tenantId,
+        invoiceId: invoice?.id,
+        type: "INVOICE",
+        status: "SUCCESS",
+        amount: paidAmount,
+        transactionId,
+        description: label,
+      },
+    });
+
+    if (!invoice || invoice.isDeleted || invoice.status === "PAID") return null;
+    if (underpaid) {
+      console.warn(`[Payment] Order ${orderId}: dibayar ${paidAmount}, total ${invoice.total}. Tidak ditandai lunas.`);
+      return null;
+    }
+    await tx.invoice.update({ where: { id: invoice.id }, data: { status: "PAID", paidAt: new Date() } });
+    return invoice.id;
+  });
+
+  await invalidatePaymentCaches(tenantId);
+  if (!paidInvoiceId) return;
+
+  const invoice = await prisma.invoice.findUnique({
+    where: { id: paidInvoiceId },
+    include: { customer: true, tenant: true },
+  });
+  console.log(`[Payment] Invoice ${invoice?.number} marked as PAID`);
+  if (invoice?.customer?.email) {
     await sendPaymentConfirmationEmail({
       to: invoice.customer.email,
       customerName: invoice.customer.name,
       invoiceNumber: invoice.number,
-      amount: new Intl.NumberFormat("id-ID", {
-        style: "currency",
-        currency: "IDR",
-        minimumFractionDigits: 0,
-      }).format(parseFloat(invoice.total.toString())),
+      amount: formatRupiah(Number(invoice.total)),
       tenantName: invoice.tenant.name,
     });
   }
-
-  return { updated: true };
 }
 
-// Inti bersama untuk aktivasi manual: tanya status ke Midtrans, aktifkan bila lunas.
-// Dipakai POST /api/billing/confirm (SUB-*) dan POST /api/invoices/[id]/check-status.
-// Webhook tetap lewat processPaymentWebhook (tidak perlu query ulang).
-export async function confirmMidtransOrder(
-  orderId: string
-): Promise<{ paid: boolean; status?: string }> {
-  const status = await getTransactionStatus(orderId);
-
-  if (!isPaymentSuccessful(status.transaction_status, status.fraud_status)) {
-    return { paid: false, status: status.transaction_status };
+// Satu pintu untuk webhook dan pengecekan manual. Aman dipanggil berulang.
+export async function applyMidtransUpdate(update: MidtransUpdate): Promise<{ paid: boolean }> {
+  if (isPaymentSuccessful(update.transactionStatus, update.fraudStatus)) {
+    if (update.orderId.startsWith("SUB-")) {
+      await activateSubscription(update);
+      const payment = await prisma.payment.findUnique({ where: { orderId: update.orderId } });
+      if (payment) await invalidatePaymentCaches(payment.tenantId);
+    } else {
+      await settleInvoice(update);
+    }
+    return { paid: true };
   }
 
-  if (orderId.startsWith("SUB-")) {
-    await handlePaidSubscriptionOrder({
-      orderId,
-      transactionId: status.transaction_id,
-      grossAmount: status.gross_amount,
-    });
-  } else {
-    await handlePaidInvoiceOrder({
-      orderId,
-      transactionId: status.transaction_id,
-    });
+  if (isPaymentFailed(update.transactionStatus)) {
+    const payment = await prisma.payment.findUnique({ where: { orderId: update.orderId } });
+    if (payment?.status === "PENDING") {
+      await prisma.payment.update({ where: { id: payment.id }, data: { status: "FAILED" } });
+      await invalidatePaymentCaches(payment.tenantId);
+    }
   }
-
-  return { paid: true };
+  return { paid: false };
 }
 
-export async function processPaymentWebhook(payload: {
-  order_id: string;
-  transaction_status: string;
-  fraud_status?: string;
-  transaction_id: string;
-  gross_amount?: string;
-}): Promise<void> {
-  const { order_id, transaction_status, fraud_status, transaction_id, gross_amount } = payload;
+export async function confirmMidtransOrder(orderId: string): Promise<{ paid: boolean; status?: string }> {
+  const credentials = await credentialsForOrder(orderId);
+  if (!credentials) throw new AppError("Midtrans keys are not configured");
 
-  const isPaid = isPaymentSuccessful(transaction_status, fraud_status);
-  if (!isPaid) return;
-
-  // Handle subscription payments
-  if (order_id.startsWith("SUB-")) {
-    await handlePaidSubscriptionOrder({
-      orderId: order_id,
-      transactionId: transaction_id,
-      grossAmount: gross_amount,
-    });
-    return;
-  }
-
-  await handlePaidInvoiceOrder({
-    orderId: order_id,
-    transactionId: transaction_id,
+  const status = await getTransactionStatus(credentials, orderId);
+  const { paid } = await applyMidtransUpdate({
+    orderId,
+    transactionStatus: status.transaction_status,
+    fraudStatus: status.fraud_status,
+    transactionId: status.transaction_id,
+    grossAmount: status.gross_amount,
   });
+  return paid ? { paid } : { paid, status: status.transaction_status };
+}
+
+// Klien bisa membayar lewat link lama, jadi periksa beberapa percobaan terakhir.
+export async function checkInvoicePayment(invoiceId: string, tenantId: string) {
+  const invoice = await prisma.invoice.findFirst({
+    where: { id: invoiceId, tenantId, isDeleted: false },
+    select: { status: true, midtransOrderId: true },
+  });
+  if (!invoice) throw new AppError("Invoice not found", 404);
+  if (invoice.status === "PAID") return { paid: true, alreadyPaid: true };
+
+  const attempts = await prisma.payment.findMany({
+    where: { invoiceId, tenantId, type: "INVOICE", paymentMethod: null, status: { in: ["PENDING", "FAILED"] } },
+    orderBy: { createdAt: "desc" },
+    take: 5,
+    select: { orderId: true },
+  });
+  const orderIds = [...new Set([invoice.midtransOrderId, ...attempts.map((a) => a.orderId)])].filter(
+    (id): id is string => !!id
+  );
+  if (orderIds.length === 0) throw new AppError("No online payment for this invoice");
+
+  let lastStatus: string | undefined;
+  for (const orderId of orderIds) {
+    const result = await confirmMidtransOrder(orderId);
+    if (result.paid) return { paid: true };
+    lastStatus ??= result.status;
+  }
+  return { paid: false, status: lastStatus };
+}
+
+// Merchant memverifikasi konfirmasi transfer manual dari klien.
+export async function reviewManualPayment(
+  paymentId: string,
+  tenantId: string,
+  action: "approve" | "reject"
+): Promise<void> {
+  await withTenantLock(tenantId, async (tx) => {
+    const payment = await tx.payment.findFirst({
+      where: { id: paymentId, tenantId, paymentMethod: "MANUAL", status: "PENDING" },
+    });
+    if (!payment) throw new AppError("Pending payment not found", 404);
+
+    await tx.payment.update({
+      where: { id: payment.id },
+      data: { status: action === "approve" ? "SUCCESS" : "FAILED" },
+    });
+    if (action === "approve" && payment.invoiceId) {
+      await tx.invoice.updateMany({
+        where: { id: payment.invoiceId, tenantId, status: { not: "PAID" } },
+        data: { status: "PAID", paidAt: new Date() },
+      });
+    }
+  });
+  await invalidatePaymentCaches(tenantId);
 }

@@ -2,6 +2,7 @@ import PdfPrinter from "pdfmake";
 import type { TDocumentDefinitions, Content } from "pdfmake/interfaces";
 import { PDF_COLORS } from "./fonts";
 import { formatRupiah, formatDate, STATUS_LABELS } from "@/lib/utils";
+import { readUpload } from "@/server/services/uploadService";
 
 // pdfmake uses virtual file system for fonts in Node.js
 // We use the built-in vfs from pdfmake/build/vfs_fonts
@@ -56,346 +57,36 @@ interface PDFOptions {
   isWatermarked?: boolean;
 }
 
+const DEFAULT_WATERMARK = "Dibuat dengan Nombokin";
+
 function toNum(val: number | string | null | undefined): number {
   if (val === null || val === undefined) return 0;
   return typeof val === "string" ? parseFloat(val) : val;
 }
 
-export function generateInvoicePDF(
-  invoice: InvoiceData,
-  tenant: TenantData,
-  options: PDFOptions = {}
-): Buffer {
-  const subtotal = toNum(invoice.subtotal);
-  const discountPercent = toNum(invoice.discountPercent);
-  const taxPercent = toNum(invoice.taxPercent);
-  const total = toNum(invoice.total);
-
-  const discountAmount = subtotal * (discountPercent / 100);
-  const afterDiscount = subtotal - discountAmount;
-  const taxAmount = afterDiscount * (taxPercent / 100);
-
-  const docLabel = invoice.type === "INVOICE" ? "INVOICE" : "PENAWARAN";
-
-  // ---- Header ----
-  const headerContent: Content[] = [
-    {
-      columns: [
-        // Left: Tenant name / logo
-        {
-          stack: [
-            {
-              text: tenant.name.toUpperCase(),
-              fontSize: 22,
-              bold: true,
-              color: PDF_COLORS.inkDark,
-              font: "Roboto",
-            },
-            tenant.letterheadSignature
-              ? {
-                  text: tenant.letterheadSignature,
-                  fontSize: 9,
-                  color: PDF_COLORS.inkMuted,
-                  margin: [0, 2, 0, 0],
-                }
-              : { text: "" },
-          ],
-          width: "*",
-        },
-        // Right: Document type + number
-        {
-          stack: [
-            {
-              text: docLabel,
-              fontSize: 28,
-              bold: true,
-              color: PDF_COLORS.accent,
-              alignment: "right",
-              font: "Roboto",
-            },
-            {
-              text: invoice.number,
-              fontSize: 11,
-              color: PDF_COLORS.inkMuted,
-              alignment: "right",
-              margin: [0, 2, 0, 0],
-            },
-          ],
-          width: "auto",
-        },
-      ],
-      margin: [0, 0, 0, 24],
-    },
-    // Hairline divider
-    {
-      canvas: [
-        {
-          type: "line",
-          x1: 0,
-          y1: 0,
-          x2: 515,
-          y2: 0,
-          lineWidth: 0.5,
-          lineColor: PDF_COLORS.border,
-        },
-      ],
-      margin: [0, 0, 0, 20],
-    },
-  ];
-
-  // ---- Meta row (dates + customer) ----
-  const metaContent: Content = {
-    columns: [
-      // Customer info
-      {
-        stack: [
-          { text: "TAGIHAN KEPADA", fontSize: 8, color: PDF_COLORS.inkMuted, bold: true, margin: [0, 0, 0, 4] },
-          {
-            text: invoice.customer?.name ?? "—",
-            fontSize: 12,
-            bold: true,
-            color: PDF_COLORS.inkDark,
-          },
-          invoice.customer?.company
-            ? { text: invoice.customer.company, fontSize: 10, color: PDF_COLORS.inkBody }
-            : { text: "" },
-          invoice.customer?.email
-            ? { text: invoice.customer.email, fontSize: 9, color: PDF_COLORS.inkMuted }
-            : { text: "" },
-          invoice.customer?.whatsapp
-            ? { text: invoice.customer.whatsapp, fontSize: 9, color: PDF_COLORS.inkMuted }
-            : { text: "" },
-        ],
-        width: "*",
-      },
-      // Dates + status
-      {
-        stack: [
-          {
-            columns: [
-              { text: "Tanggal Invoice", fontSize: 9, color: PDF_COLORS.inkMuted, width: 100 },
-              {
-                text: formatDate(invoice.issueDate),
-                fontSize: 9,
-                color: PDF_COLORS.inkBody,
-                bold: true,
-                width: "*",
-                alignment: "right",
-              },
-            ],
-            margin: [0, 0, 0, 4],
-          },
-          {
-            columns: [
-              { text: "Jatuh Tempo", fontSize: 9, color: PDF_COLORS.inkMuted, width: 100 },
-              {
-                text: formatDate(invoice.dueDate),
-                fontSize: 9,
-                color: PDF_COLORS.inkBody,
-                bold: true,
-                width: "*",
-                alignment: "right",
-              },
-            ],
-            margin: [0, 0, 0, 4],
-          },
-          {
-            columns: [
-              { text: "Status", fontSize: 9, color: PDF_COLORS.inkMuted, width: 100 },
-              {
-                text: STATUS_LABELS[invoice.status] ?? invoice.status,
-                fontSize: 9,
-                color:
-                  invoice.status === "PAID"
-                    ? PDF_COLORS.success
-                    : invoice.status === "OVERDUE"
-                    ? "#B91C1C"
-                    : PDF_COLORS.inkBody,
-                bold: true,
-                width: "*",
-                alignment: "right",
-              },
-            ],
-          },
-        ],
-        width: 220,
-      },
-    ],
-    margin: [0, 0, 0, 28],
-  };
-
-  // ---- Items table ----
-  const tableBody: any[][] = [
-    // Header row
-    [
-      { text: "DESKRIPSI", fontSize: 8, bold: true, color: PDF_COLORS.inkMuted, border: [false, false, false, true], borderColor: [null, null, null, PDF_COLORS.border], margin: [0, 4, 0, 8] },
-      { text: "QTY", fontSize: 8, bold: true, color: PDF_COLORS.inkMuted, alignment: "center", border: [false, false, false, true], borderColor: [null, null, null, PDF_COLORS.border], margin: [0, 4, 0, 8] },
-      { text: "HARGA SATUAN", fontSize: 8, bold: true, color: PDF_COLORS.inkMuted, alignment: "right", border: [false, false, false, true], borderColor: [null, null, null, PDF_COLORS.border], margin: [0, 4, 0, 8] },
-      { text: "TOTAL", fontSize: 8, bold: true, color: PDF_COLORS.inkMuted, alignment: "right", border: [false, false, false, true], borderColor: [null, null, null, PDF_COLORS.border], margin: [0, 4, 0, 8] },
-    ],
-    // Items
-    ...invoice.items.map((item) => [
-      { text: item.description, fontSize: 10, color: PDF_COLORS.inkDark, border: [false, false, false, true], borderColor: [null, null, null, "#F0EDE8"], margin: [0, 8, 0, 8] },
-      { text: String(toNum(item.qty)), fontSize: 10, color: PDF_COLORS.inkBody, alignment: "center", border: [false, false, false, true], borderColor: [null, null, null, "#F0EDE8"], margin: [0, 8, 0, 8] },
-      { text: formatRupiah(toNum(item.unitPrice)), fontSize: 10, color: PDF_COLORS.inkBody, alignment: "right", border: [false, false, false, true], borderColor: [null, null, null, "#F0EDE8"], margin: [0, 8, 0, 8] },
-      { text: formatRupiah(toNum(item.total)), fontSize: 10, color: PDF_COLORS.inkDark, bold: true, alignment: "right", border: [false, false, false, true], borderColor: [null, null, null, "#F0EDE8"], margin: [0, 8, 0, 8] },
-    ]),
-  ];
-
-  const tableContent: Content = {
-    table: {
-      headerRows: 1,
-      widths: ["*", 50, 120, 100],
-      body: tableBody,
-    },
-    layout: "lightHorizontalLines",
-    margin: [0, 0, 0, 24],
-  };
-
-  // ---- Totals ----
-  const totalsRows: Content[] = [
-    {
-      columns: [
-        { text: "Subtotal", width: "*", fontSize: 10, color: PDF_COLORS.inkBody },
-        { text: formatRupiah(subtotal), width: 120, fontSize: 10, color: PDF_COLORS.inkDark, bold: true, alignment: "right" },
-      ],
-      margin: [0, 0, 0, 6],
-    },
-  ];
-
-  if (discountPercent > 0) {
-    totalsRows.push({
-      columns: [
-        { text: `Diskon (${discountPercent}%)`, width: "*", fontSize: 10, color: PDF_COLORS.inkBody },
-        { text: `- ${formatRupiah(discountAmount)}`, width: 120, fontSize: 10, color: "#B45309", bold: true, alignment: "right" },
-      ],
-      margin: [0, 0, 0, 6],
-    });
-  }
-
-  if (taxPercent > 0) {
-    totalsRows.push({
-      columns: [
-        { text: `PPN (${taxPercent}%)`, width: "*", fontSize: 10, color: PDF_COLORS.inkBody },
-        { text: formatRupiah(taxAmount), width: 120, fontSize: 10, color: PDF_COLORS.inkBody, bold: true, alignment: "right" },
-      ],
-      margin: [0, 0, 0, 8],
-    });
-  }
-
-  // Divider before total
-  totalsRows.push({
-    canvas: [{ type: "line", x1: 0, y1: 0, x2: 515, y2: 0, lineWidth: 0.5, lineColor: PDF_COLORS.border, dash: { length: 3 } }],
-    margin: [0, 4, 0, 10],
-  });
-
-  totalsRows.push({
-    columns: [
-      { text: "TOTAL", width: "*", fontSize: 14, bold: true, color: PDF_COLORS.inkDark },
-      { text: formatRupiah(total), width: 120, fontSize: 14, bold: true, color: PDF_COLORS.accent, alignment: "right" },
-    ],
-    margin: [0, 0, 0, 0],
-  });
-
-  // ---- Notes & Terms ----
-  const footer: Content[] = [];
-
-  if (invoice.notes || invoice.terms) {
-    footer.push({
-      canvas: [{ type: "line", x1: 0, y1: 0, x2: 515, y2: 0, lineWidth: 0.5, lineColor: PDF_COLORS.border }],
-      margin: [0, 24, 0, 16],
-    });
-
-    if (invoice.notes) {
-      footer.push(
-        { text: "CATATAN", fontSize: 8, bold: true, color: PDF_COLORS.inkMuted, margin: [0, 0, 0, 4] },
-        { text: invoice.notes, fontSize: 9, color: PDF_COLORS.inkBody, margin: [0, 0, 0, 12] }
-      );
-    }
-    if (invoice.terms) {
-      footer.push(
-        { text: "SYARAT & KETENTUAN", fontSize: 8, bold: true, color: PDF_COLORS.inkMuted, margin: [0, 0, 0, 4] },
-        { text: invoice.terms, fontSize: 9, color: PDF_COLORS.inkBody }
-      );
-    }
-  }
-
-  // ---- Page footer ----
-  footer.push({
-    text: options.isWatermarked
-      ? "Dibuat dengan Nombokin · nombokin.com"
-      : `${tenant.name} · Dibuat dengan Nombokin`,
-    fontSize: 8,
-    color: PDF_COLORS.inkMuted,
-    alignment: "center",
-    margin: [0, 32, 0, 0],
-  });
-
-  const docDefinition: TDocumentDefinitions = {
-    pageSize: "A4",
-    pageMargins: [48, 48, 48, 48],
-    defaultStyle: {
-      font: "Roboto",
-      fontSize: 10,
-      color: PDF_COLORS.inkDark,
-      lineHeight: 1.4,
-    },
-    background: [
-      {
-        canvas: [
-          {
-            type: "rect",
-            x: 0,
-            y: 0,
-            w: 595,
-            h: 842,
-            color: "#FAF7F2",
-          },
-        ],
-      },
-    ],
-    ...(options.isWatermarked
-      ? {
-          watermark: {
-            text: "DIBUAT DENGAN NOMBOKIN",
-            color: "#1C1917",
-            opacity: 0.06,
-            angle: 315,
-            fontSize: 40,
-            bold: true,
-          },
-        }
-      : {}),
-    content: [
-      ...headerContent,
-      metaContent,
-      tableContent,
-      // Totals aligned to right
-      {
-        stack: totalsRows,
-        alignment: "right",
-      } as Content,
-      ...footer,
-    ],
-  };
-
-  const pdfDocGenerator = printer.createPdfKitDocument(docDefinition);
-
-  return new Promise<Buffer>((resolve, reject) => {
-    const chunks: Uint8Array[] = [];
-    pdfDocGenerator.on("data", (chunk: Uint8Array) => chunks.push(chunk));
-    pdfDocGenerator.on("end", () => resolve(Buffer.concat(chunks)));
-    pdfDocGenerator.on("error", reject);
-    pdfDocGenerator.end();
-  }) as unknown as Buffer;
+// Logo hanya dicetak untuk paket berbayar (PNG/JPG).
+async function logoDataUrl(url: string | null | undefined): Promise<string | null> {
+  const upload = url ? await readUpload(url) : null;
+  if (!upload || upload.mime === "image/webp") return null;
+  return `data:${upload.mime};base64,${upload.data.toString("base64")}`;
 }
 
-// Synchronous wrapper for API route
+// FREE: watermark platform. Berbayar: watermark kustom hanya pada draf.
+function watermarkFor(invoice: InvoiceData, tenant: TenantData, isFree: boolean): string | null {
+  if (isFree) return DEFAULT_WATERMARK.toUpperCase();
+  const custom = tenant.watermarkText?.trim();
+  return invoice.status === "DRAFT" && custom && custom !== DEFAULT_WATERMARK ? custom : null;
+}
+
 export async function generateInvoicePDFBuffer(
   invoice: InvoiceData,
   tenant: TenantData,
   options: PDFOptions = {}
 ): Promise<Buffer> {
+  const isFree = !!options.isWatermarked;
+  const logo = isFree ? null : await logoDataUrl(tenant.logoUrl);
+  const watermark = watermarkFor(invoice, tenant, isFree);
+
   return new Promise<Buffer>((resolve, reject) => {
     const subtotal = toNum(invoice.subtotal);
     const discountPercent = toNum(invoice.discountPercent);
@@ -467,10 +158,10 @@ export async function generateInvoicePDFBuffer(
       pageMargins: [48, 48, 48, 48],
       defaultStyle: { font: "Roboto", fontSize: 10, color: PDF_COLORS.inkDark, lineHeight: 1.4 },
       background: backgroundLayers,
-      ...(options.isWatermarked
+      ...(watermark
         ? {
             watermark: {
-              text: "DIBUAT DENGAN NOMBOKIN",
+              text: watermark,
               color: "#1C1917",
               opacity: 0.06,
               angle: 315,
@@ -485,6 +176,7 @@ export async function generateInvoicePDFBuffer(
           columns: [
             {
               stack: [
+                ...(logo ? [{ image: logo, fit: [140, 60] as [number, number], margin: [0, 0, 0, 8] as [number, number, number, number] }] : []),
                 { text: tenant.name.toUpperCase(), fontSize: 22, bold: true, color: PDF_COLORS.inkDark },
                 tenant.letterheadSignature
                   ? { text: tenant.letterheadSignature, fontSize: 9, color: PDF_COLORS.inkMuted, margin: [0, 2, 0, 0] }
@@ -512,6 +204,7 @@ export async function generateInvoicePDFBuffer(
                 { text: invoice.customer?.name ?? "—", fontSize: 12, bold: true, color: PDF_COLORS.inkDark },
                 ...(invoice.customer?.company ? [{ text: invoice.customer.company, fontSize: 10, color: PDF_COLORS.inkBody }] : []),
                 ...(invoice.customer?.email ? [{ text: invoice.customer.email, fontSize: 9, color: PDF_COLORS.inkMuted }] : []),
+                ...(invoice.customer?.whatsapp ? [{ text: invoice.customer.whatsapp, fontSize: 9, color: PDF_COLORS.inkMuted }] : []),
               ],
               width: "*",
             },
@@ -540,7 +233,7 @@ export async function generateInvoicePDFBuffer(
           : []),
         // Footer
         {
-          text: options.isWatermarked ? "Dibuat dengan Nombokin · nombokin.com" : `${tenant.name} · Dibuat dengan Nombokin`,
+          text: isFree ? "Dibuat dengan Nombokin · nombokin.com" : tenant.name,
           fontSize: 8,
           color: PDF_COLORS.inkMuted,
           alignment: "center",

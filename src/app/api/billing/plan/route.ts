@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthFromRequest } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { effectiveTier } from "@/lib/subscription";
 import { checkInvoiceLimit } from "@/server/services/invoiceService";
 
 export async function GET(request: NextRequest) {
@@ -15,7 +16,7 @@ export async function GET(request: NextRequest) {
       checkInvoiceLimit(auth.tenantId),
     ]);
 
-    const tier = subscription?.tier ?? "FREE";
+    const tier = effectiveTier(subscription);
 
     return NextResponse.json({
       tier,

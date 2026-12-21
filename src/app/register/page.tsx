@@ -204,6 +204,11 @@ export default function RegisterPage() {
           </CardContent>
           <CardFooter className="flex flex-col space-y-3 text-xs text-center border-t border-border/40 pt-4">
             <p className="text-muted-foreground">
+              Dengan mendaftar, Anda menyetujui{" "}
+              <Link href="/terms" className="underline">Syarat Layanan</Link> dan{" "}
+              <Link href="/privacy" className="underline">Kebijakan Privasi</Link>.
+            </p>
+            <p className="text-muted-foreground">
               Sudah memiliki akun?{" "}
               <Link href="/login" className="font-semibold text-primary hover:underline">
                 Masuk Disini

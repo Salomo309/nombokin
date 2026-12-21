@@ -56,7 +56,12 @@ export default function QuotationDetailPage() {
     if (!quotation) return;
     setConverting(true);
     try {
-      const invoice = await convertQuotationToInvoiceAction(quotation.id);
+      const result = await convertQuotationToInvoiceAction(quotation.id);
+      if (!result.ok) {
+        toast({ variant: "destructive", title: result.error });
+        return;
+      }
+      const invoice = result.data;
       router.push(`/invoices/${invoice.id}`);
       router.refresh();
     } catch (err) {
@@ -103,7 +108,11 @@ export default function QuotationDetailPage() {
     });
     if (!ok) return;
     try {
-      await softDeleteInvoiceAction(quotation.id);
+      const result = await softDeleteInvoiceAction(quotation.id);
+      if (!result.ok) {
+        toast({ variant: "destructive", title: result.error });
+        return;
+      }
       toast({ variant: "success", title: "Quotation deleted successfully" });
       router.push("/quotations");
       router.refresh();
@@ -118,7 +127,12 @@ export default function QuotationDetailPage() {
   const handleDuplicate = async () => {
     if (!quotation) return;
     try {
-      const duplicated = await duplicateInvoiceAction(quotation.id);
+      const result = await duplicateInvoiceAction(quotation.id);
+      if (!result.ok) {
+        toast({ variant: "destructive", title: result.error });
+        return;
+      }
+      const duplicated = result.data;
       router.push(`/quotations/${duplicated.id}/edit`);
       router.refresh();
     } catch (err) {

@@ -1,21 +1,26 @@
 import { z } from "zod";
 
+// Email selalu dibandingkan dan disimpan dalam huruf kecil.
+const emailField = z.string().trim().toLowerCase().email("Invalid email");
+
+const passwordField = z
+  .string()
+  .min(8, "Password must be at least 8 characters")
+  .max(72, "Password is too long");
+
 // ============================================================
 // AUTH
 // ============================================================
 
 export const registerSchema = z.object({
   name: z.string().min(2, "Name must be at least 2 characters"),
-  email: z.string().email("Invalid email"),
-  password: z
-    .string()
-    .min(8, "Password must be at least 8 characters")
-    .max(72, "Password is too long"),
+  email: emailField,
+  password: passwordField,
   tenantName: z.string().min(2, "Business name must be at least 2 characters"),
 });
 
 export const loginSchema = z.object({
-  email: z.string().email("Invalid email"),
+  email: emailField,
   password: z.string().min(1, "Password is required"),
 });
 
@@ -32,6 +37,13 @@ export const changePasswordSchema = z
     message: "Password confirmation does not match",
     path: ["confirmPassword"],
   });
+
+export const forgotPasswordSchema = z.object({ email: emailField });
+
+export const resetPasswordSchema = z.object({
+  token: z.string().min(1, "Reset token is required"),
+  password: passwordField,
+});
 
 // ============================================================
 // CUSTOMER
@@ -84,8 +96,8 @@ export const invoiceSchema = z.object({
   customerEmail: z.string().email().optional().or(z.literal("")),
   customerWhatsapp: z.string().optional(),
 
-  issueDate: z.string().min(1, "Invoice date is required"),
-  dueDate: z.string().min(1, "Due date is required"),
+  issueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Invoice date is required"),
+  dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Due date is required"),
 
   items: z
     .array(invoiceItemSchema)
@@ -107,15 +119,24 @@ export type InvoiceInput = z.infer<typeof invoiceSchema>;
 // PAYMENT METHOD (manual bank transfer / custom QRIS)
 // ============================================================
 
+// Hanya gambar yang diunggah lewat aplikasi (mencegah URL pelacak di halaman publik).
+const uploadedImage = z.string().regex(/^(\/uploads\/[\w.-]+)?$/, "Invalid image");
+
+export const midtransSettingsSchema = z.object({
+  serverKey: z.string().trim().min(10, "Server key is required").max(200),
+  clientKey: z.string().trim().min(10, "Client key is required").max(200),
+  isProduction: z.boolean(),
+});
+
 export const paymentMethodSchema = z
   .object({
     type: z.enum(["BANK_TRANSFER", "CUSTOM_QRIS"]),
     bankName: z.string().optional(),
     accountNumber: z.string().optional(),
     accountHolder: z.string().optional(),
-    qrisImageUrl: z.string().optional(),
+    qrisImageUrl: uploadedImage.optional(),
     isActive: z.boolean().optional(),
-    sortOrder: z.coerce.number().optional(),
+    sortOrder: z.coerce.number().int().optional(),
   })
   .superRefine((d, ctx) => {
     if (d.type === "BANK_TRANSFER") {
@@ -135,9 +156,9 @@ export const paymentMethodPatchSchema = z.object({
   bankName: z.string().optional(),
   accountNumber: z.string().optional(),
   accountHolder: z.string().optional(),
-  qrisImageUrl: z.string().optional(),
+  qrisImageUrl: uploadedImage.optional(),
   isActive: z.boolean().optional(),
-  sortOrder: z.coerce.number().optional(),
+  sortOrder: z.coerce.number().int().optional(),
 });
 
 export type PaymentMethodInput = z.infer<typeof paymentMethodSchema>;
@@ -150,11 +171,8 @@ export type PaymentMethodPatchInput = z.infer<typeof paymentMethodPatchSchema>;
 export const teamAcceptSchema = z.object({
   token: z.string().min(1, "Invite token is required"),
   name: z.string().min(2, "Name must be at least 2 characters"),
-  email: z.string().email("Invalid email"),
-  password: z
-    .string()
-    .min(8, "Password must be at least 8 characters")
-    .max(72, "Password is too long"),
+  email: emailField,
+  password: passwordField,
 });
 
 export const teamRoleSchema = z.object({
@@ -168,8 +186,8 @@ export type TeamAcceptInput = z.infer<typeof teamAcceptSchema>;
 // ============================================================
 
 export const profileSettingsSchema = z.object({
-  name: z.string().min(2, "Name must be at least 2 characters"),
-  email: z.string().email("Invalid email"),
+  name: z.string().trim().min(2, "Name must be at least 2 characters"),
+  email: emailField,
 });
 
 export const companySettingsSchema = z.object({

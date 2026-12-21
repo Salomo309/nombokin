@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireRole } from "@/lib/guards";
 import { prisma } from "@/lib/prisma";
+import { z } from "zod";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
@@ -18,7 +19,9 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
     data.name = body.name.trim();
   }
   if (typeof body.email === "string" && body.email.trim()) {
-    data.email = body.email.trim().toLowerCase();
+    const email = z.string().trim().toLowerCase().email().safeParse(body.email);
+    if (!email.success) return NextResponse.json({ error: "Invalid email" }, { status: 400 });
+    data.email = email.data;
   }
   if (body.role === "OWNER" || body.role === "MEMBER" || body.role === "ADMIN") {
     data.role = body.role;
