@@ -2,7 +2,7 @@
 
 > Alur tunggal deploy saat ini: tarball dari mesin lokal → `scp` → extract di app dir VPS →
 > `npm run build` → `pm2 restart`. Tidak ada CI. Semua perintah di bawah sudah diuji di repo ini
-> (repo `C:\Projects\Nombokin`), kecuali langkah VPS yang butuh akses root.
+> (repo `D:\Nombokin`), kecuali langkah VPS yang butuh akses root.
 
 ## 0. Pra-deploy (Wajib)
 
@@ -19,7 +19,7 @@
 tar --exclude=node_modules --exclude=.next --exclude=.git `
     --exclude=.env --exclude='.env.*' `
     --exclude=uploads --exclude='public/uploads' --exclude=.opencode `
-    -czf "$env:TEMP\nombokin-deploy.tar.gz" -C "C:\Projects\Nombokin" .
+    -czf "$env:TEMP\nombokin-deploy.tar.gz" -C "D:\Nombokin" .
 ```
 
 Yang **harus** tertuang: `src/`, `public/` (kecuali uploads), `prisma/`, `docs/`, `scripts/`,
@@ -58,11 +58,41 @@ tar -xzf /tmp/nombokin-deploy.tar.gz -C /var/www/nombokin
   `ls -l /var/www/nombokin/.env` (harus ada, tidak diubah).
 - `public/uploads/` di VPS juga tidak ditimpa; logo/QRIS tenant tetap aman.
 
+## 2b. Sekali saja: variabel baru, backup, dan baseline migrasi
+
+Tambahkan ke `.env` VPS (simpan salinan `APP_ENCRYPTION_KEY`; bila hilang, tenant harus mengisi ulang key Midtrans):
+
+```bash
+echo "APP_ENCRYPTION_KEY=$(openssl rand -base64 32)" >> .env
+echo "CRON_SECRET=$(openssl rand -hex 24)" >> .env   # bila belum ada
+```
+
+Database lama dibuat dengan `db push`, jadi tandai migrasi awal sebagai sudah diterapkan:
+
+```bash
+pg_dump "$DATABASE_URL_TANPA_QUERY" > /root/nombokin-$(date +%F).sql
+npm install
+npx prisma migrate resolve --applied 0_init
+```
+
+Crontab (tiap jam; menurunkan paket kedaluwarsa, membersihkan undangan, menandai jatuh tempo) dan backup harian:
+
+```bash
+0 * * * * curl -fsS -H "Authorization: Bearer <CRON_SECRET>" http://127.0.0.1:3000/api/cron/subscriptions >> /var/log/nombokin-cron.log 2>&1
+30 2 * * * pg_dump "<DATABASE_URL tanpa ?schema>" | gzip > /root/backup/nombokin-$(date +\%F).sql.gz
+```
+
+nginx harus meneruskan `Host`, `X-Forwarded-For` (`$proxy_add_x_forwarded_for`), dan `X-Forwarded-Proto`.
+
+Setelah deploy, beri tahu tenant PRO/BISNIS: pembayaran online baru aktif lagi setelah mereka mengisi key Midtrans sendiri.
+
 ## 3. Build & restart
 
 ```bash
 cd /var/www/nombokin
 npm install                # JANGAN `npm prune --omit=dev` (butuh @tailwindcss/postcss)
+npx prisma migrate deploy  # terapkan migrasi database
+npx prisma generate
 npm run build
 pm2 restart nombokin --update-env
 ```
@@ -85,7 +115,7 @@ pm2 restart nombokin --update-env
 
 Gejalanya: `pm2 env 0` sudah `https://...` tetapi `set-cookie` tetap tanpa `Secure`.
 Perbaikan: `npm run build` ulang di app dir VPS (jangan membawa `.next` dari mesin lain).
-- `prisma db push` hanya bila `prisma/schema.prisma` berubah; CLI Prisma membaca `DATABASE_URL`
+- Skema diubah lewat migrasi (`prisma migrate deploy`), bukan `db push`; CLI Prisma membaca `DATABASE_URL`
   dari `.env` (bukan `.env.local`).
 
 ## 4. Verifikasi produksi (isi laporan, jangan hanya "OK")

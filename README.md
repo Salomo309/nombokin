@@ -24,19 +24,25 @@ npm install
 ### 2. Setup Environment Variables
 
 ```bash
-cp .env.example .env.local
+cp .env.example .env
 ```
 
-Edit `.env.local` dan isi semua variabel yang diperlukan:
+Edit `.env` dan isi semua variabel yang diperlukan:
 
 | Variabel | Keterangan |
 |---|---|
 | `DATABASE_URL` | Connection string PostgreSQL |
 | `JWT_SECRET` | Secret key untuk JWT (min. 32 karakter) |
 | `JWT_REFRESH_SECRET` | Secret key untuk refresh token |
-| `MIDTRANS_SERVER_KEY` | Server key Midtrans (dari dashboard) |
+| `MIDTRANS_SERVER_KEY` | Server key Midtrans **platform** (tagihan langganan saja) |
 | `NEXT_PUBLIC_MIDTRANS_CLIENT_KEY` | Client key Midtrans |
 | `RESEND_API_KEY` | API key Resend untuk email (opsional) |
+| `NEXT_PUBLIC_APP_URL` | URL publik aplikasi (harus ada saat `npm run build`) |
+| `APP_ENCRYPTION_KEY` | Enkripsi server key Midtrans tenant (wajib di produksi, jangan diganti) |
+| `CRON_SECRET` | Token untuk `GET /api/cron/subscriptions` |
+| `REDIS_URL` | Cache dan rate limit |
+
+Klien membayar invoice ke akun Midtrans **milik tenant**, diisi di Pengaturan → Pembayaran.
 
 **Tips:** Generate JWT secret dengan:
 ```bash
@@ -46,8 +52,8 @@ node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
 ### 3. Setup Database
 
 ```bash
-# Push schema ke database
-npm run db:push
+# Terapkan migrasi
+npm run db:deploy
 
 # (Opsional) Jalankan seed data contoh Indonesia
 npm run db:seed
@@ -97,7 +103,7 @@ src/
 ├── server/
 │   ├── actions/            # Server actions
 │   └── services/           # Business logic
-└── middleware.ts           # Auth route protection
+└── proxy.ts                # Auth route protection
 prisma/
 ├── schema.prisma           # Database schema
 └── seed.ts                 # Sample data
@@ -137,25 +143,7 @@ https://yourdomain.com/api/midtrans/webhook
 
 ## 🌐 Deploy ke Production
 
-### Vercel (Rekomendasi)
-
-```bash
-npm install -g vercel
-vercel
-```
-
-Set environment variables di Vercel Dashboard. Pastikan:
-- `DATABASE_URL` mengarah ke database production
-- `MIDTRANS_IS_PRODUCTION=true`
-- `NEXT_PUBLIC_APP_URL` diisi dengan domain production
-
-### Docker
-
-```dockerfile
-# Gunakan Dockerfile yang disediakan
-docker build -t nombokin .
-docker run -p 3000:3000 --env-file .env.local nombokin
-```
+Deploy ke VPS: ikuti `docs/DEPLOY-CHECKLIST.md`. Unggahan disimpan di disk (`public/uploads`), jadi platform serverless tanpa disk permanen tidak didukung.
 
 ---
 
@@ -171,6 +159,9 @@ docker run -p 3000:3000 --env-file .env.local nombokin
 | `npm run db:seed` | Isi data contoh |
 | `npm run db:studio` | Buka Prisma Studio |
 | `npm run db:migrate` | Buat migration baru |
+| `npm run db:deploy` | Terapkan migration (produksi) |
+| `npm test` | Tes unit |
+| `npm run typecheck` | Cek tipe |
 
 ---
 
